@@ -805,11 +805,13 @@ pub fn build(data_dir: Option<PathBuf>, sms_reader: Option<SmsReader>) -> Result
     {
         let st = state.clone();
         let weak = ui.as_weak();
-        let last = RefCell::new(today());
+        // The greeting changes during the day too, so watch both.
+        let stamp = || (today(), model::greeting(model::now()));
+        let last = RefCell::new(stamp());
         timer.start(slint::TimerMode::Repeated, std::time::Duration::from_secs(60), move || {
-            let d = today();
-            if *last.borrow() != d {
-                *last.borrow_mut() = d;
+            let now = stamp();
+            if *last.borrow() != now {
+                *last.borrow_mut() = now;
                 if let Some(ui) = weak.upgrade() {
                     refresh(&ui, &st.borrow());
                 }

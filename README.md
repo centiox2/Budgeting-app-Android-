@@ -95,7 +95,7 @@ The GitHub Actions workflow (`.github/workflows/android.yml`) runs the tests and
 ```sh
 cargo run --release --example screenshot -- docs/screens            # every screen
 cargo run --release --example screenshot -- out 04a 08              # only some
-SHOT_W=360 SHOT_H=780 SHOT_TOP=32 SHOT_BOTTOM=20 cargo run --release --example screenshot -- out   # small phone with system bars
+SHOT_W=412 SHOT_H=915 SHOT_TOP=24 SHOT_BOTTOM=0 cargo run --release --example screenshot -- out   # another phone (default: OPPO A5 2025, 360×802 dp)
 ```
 
 The harness drives a fake clock frame by frame, so it can capture animations part-way through (the `*a-*` files).

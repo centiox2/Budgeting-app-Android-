@@ -27,13 +27,14 @@ impl Platform for Headless {
 }
 
 // Phone size in dp and system-bar insets; override with SHOT_W, SHOT_H,
-// SHOT_TOP and SHOT_BOTTOM to check other devices.
+// SHOT_TOP and SHOT_BOTTOM to check other devices. The default is the
+// OPPO A5 (2025): a 720 × 1604 px panel, 360 × 802 dp at 2× density.
 fn env_or(name: &str, default: f32) -> f32 {
     std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
 }
 thread_local! {
-    static W: f32 = env_or("SHOT_W", 390.0);
-    static H: f32 = env_or("SHOT_H", 844.0);
+    static W: f32 = env_or("SHOT_W", 360.0);
+    static H: f32 = env_or("SHOT_H", 802.0);
 }
 fn w() -> f32 { W.with(|w| *w) }
 fn h() -> f32 { H.with(|h| *h) }
@@ -59,6 +60,22 @@ fn advance(ms: u64) {
         });
         left -= step;
     }
+}
+
+/// A finger drag from `from` to `to` (logical px) over `ms`, like a scroll on a phone.
+fn drag(window: &MinimalSoftwareWindow, from: (f32, f32), to: (f32, f32), ms: u64) {
+    use slint::platform::PointerEventButton::Left;
+    use slint::LogicalPosition as P;
+    window.dispatch_event(WindowEvent::PointerPressed { position: P::new(from.0, from.1), button: Left });
+    let steps = (ms / 16).max(1);
+    for i in 1..=steps {
+        let t = i as f32 / steps as f32;
+        let p = P::new(from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
+        advance(16);
+        window.dispatch_event(WindowEvent::PointerMoved { position: p });
+    }
+    window.dispatch_event(WindowEvent::PointerReleased { position: P::new(to.0, to.1), button: Left });
+    window.dispatch_event(WindowEvent::PointerExited);
 }
 
 fn shot(window: &MinimalSoftwareWindow, dir: &str, name: &str) {
@@ -107,8 +124,8 @@ fn main() {
         *f.borrow_mut() = Some((window.clone(), vec![PremultipliedRgbaColor::default(); (w() * SCALE * h() * SCALE) as usize]))
     });
     let ui: AppWindow = pesa::app::build(Some(data.clone()), None).unwrap();
-    ui.set_extra_top_inset(env_or("SHOT_TOP", 24.0));
-    ui.set_extra_bottom_inset(env_or("SHOT_BOTTOM", 0.0));
+    ui.set_extra_top_inset(env_or("SHOT_TOP", 32.0));
+    ui.set_extra_bottom_inset(env_or("SHOT_BOTTOM", 16.0));
     ui.show().unwrap();
     let app = ui.global::<App>();
     let draft = ui.global::<Draft>();
@@ -117,6 +134,13 @@ fn main() {
 
     advance(3000);
     if want("01") { shot(&window, &dir, "01-home"); }
+    // Scroll the home screen: from the list, then from the header.
+    drag(&window, (w() / 2.0, h() - 200.0), (w() / 2.0, h() - 600.0), 300);
+    advance(1500);
+    if want("19") { shot(&window, &dir, "19-home-scrolled"); }
+    drag(&window, (w() / 2.0, 200.0), (w() / 2.0, 700.0), 300);
+    advance(1500);
+    if want("19") { shot(&window, &dir, "19b-home-back"); }
 
     ui.set_balance_open(true);
     advance(1200);

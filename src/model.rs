@@ -105,19 +105,21 @@ pub struct ImportReport {
     pub cleared_sample: bool,
 }
 
-/// Payee keywords → category name, for first-time payees.
+/// Payee keywords → category name, for first-time payees. Keywords match
+/// whole words ("mart" fits "Quick Mart", not "Martin"); a trailing `*`
+/// matches the start of a word ("pharma*" fits "Pharmacy").
 const RULES: &[(&str, &[&str])] = &[
-    ("Groceries", &["naivas", "carrefour", "quickmart", "quick mart", "chandarana", "magunas", "cleanshelf", "supermarket", "mart", "grocer", "butchery"]),
-    ("Dining", &["java", "kfc", "chicken", "cafe", "caffe", "restaurant", "hotel", "pizza", "eatery", "grill", "bistro", "kitchen", "bakery", "coffee", "nyama"]),
+    ("Groceries", &["naivas", "carrefour", "quickmart", "quick mart", "chandarana", "magunas", "cleanshelf", "supermarket*", "mart", "minimart", "grocer*", "butchery"]),
+    ("Dining", &["java", "kfc", "chicken", "cafe", "caffe", "artcaffe", "restaurant*", "hotel*", "pizza*", "eatery", "grill", "bistro", "kitchen*", "bakery", "coffee", "nyama"]),
     ("Transport", &["uber", "bolt", "little cab", "sacco", "shuttle", "fuel", "petrol", "shell", "totalenergies", "rubis", "parking", "matatu"]),
     ("Water", &["water"]),
     ("Bills", &["kplc", "kenya power", "zuku", "dstv", "gotv", "safaricom home", "faiba", "startimes", "fibre", "internet", "nhif"]),
-    ("Airtime", &["airtime", "bundles"]),
-    ("Health", &["hospital", "pharma", "chemist", "clinic", "medical", "dental"]),
-    ("School fees", &["school", "academy", "college", "university"]),
-    ("Rent", &["rent", "apartments", "properties"]),
+    ("Airtime", &["airtime", "bundle*"]),
+    ("Health", &["hospital*", "pharma*", "chemist*", "clinic*", "medical", "dental"]),
+    ("School fees", &["school*", "academy", "college", "university"]),
+    ("Rent", &["rent", "apartment*", "propert*"]),
     ("Fun", &["cinema", "netflix", "spotify", "showmax", "imax"]),
-    ("Shopping", &["jumia", "kilimall", "boutique", "fashion", "shop"]),
+    ("Shopping", &["jumia", "kilimall", "boutique", "fashion*", "shop", "shops"]),
     ("Chama", &["chama"]),
 ];
 
@@ -238,10 +240,17 @@ impl Store {
     pub fn load_or_seed(path: Option<PathBuf>) -> Store {
         if let Some(p) = &path {
             if let Ok(text) = std::fs::read_to_string(p) {
-                if let Ok(mut s) = serde_json::from_str::<Store>(&text) {
-                    s.path = path.clone();
-                    s.migrate();
-                    return s;
+                match serde_json::from_str::<Store>(&text) {
+                    Ok(mut s) => {
+                        s.path = path.clone();
+                        s.migrate();
+                        return s;
+                    }
+                    Err(e) => {
+                        // Never write over data we can't read: keep a copy to recover from.
+                        eprintln!("Could not read {}: {e}", p.display());
+                        let _ = std::fs::copy(p, p.with_extension(format!("unreadable-{}.json", now().timestamp())));
+                    }
                 }
             }
         }
@@ -414,8 +423,25 @@ impl Store {
                 return id;
             }
         }
+        let words_of = |s: &str| -> Vec<String> {
+            s.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect()
+        };
+        let payee = words_of(&name);
+        // Does `key` (one or more words) appear as whole words in the payee?
+        let fits = |key: &str| -> bool {
+            let (key, prefix) = match key.strip_suffix('*') {
+                Some(k) => (k, true),
+                None => (key, false),
+            };
+            let key = words_of(key);
+            payee.windows(key.len()).any(|win| {
+                win.iter().zip(&key).enumerate().all(|(i, (w, k))| {
+                    if prefix && i == key.len() - 1 { w.starts_with(k.as_str()) } else { w == k }
+                })
+            })
+        };
         for (cat, words) in RULES {
-            if words.iter().any(|w| name.contains(w)) {
+            if words.iter().any(|w| fits(w)) {
                 if let Some(id) = self.category_named(cat) {
                     return id;
                 }
@@ -471,7 +497,7 @@ impl Store {
 
             // Already logged by hand? Attach the SMS to that entry instead.
             if let Some(m) = self.transactions.iter_mut().find(|x| {
-                x.code.is_none() && !x.sample && x.kind == kind && x.amount == principal && (x.at - t.at).abs() <= 6 * 3600
+                x.code.is_none() && !x.sample && x.kind == kind && (x.amount == principal || x.amount == total) && (x.at - t.at).abs() <= 6 * 3600
             }) {
                 m.code = Some(t.code.clone());
                 m.method = "M-Pesa".into();
@@ -767,6 +793,39 @@ mod tests {
         assert_eq!(s.import_sms(&inbox, now).added, 0);
         let rev = Inbox { reversed: vec!["EEE5555555".into()], ..Default::default() };
         assert_eq!(s.import_sms(&rev, now).removed, 1);
+    }
+
+    #[test]
+    fn keywords_match_whole_words() {
+        use crate::sms::{Flow, SmsTx};
+        let s = Store::seed();
+        let cat = |party: &str| {
+            let t = SmsTx { code: "X".into(), flow: Flow::Out, cents: 100, fee_cents: 0, party: party.into(), kind_hint: "", at: 0 };
+            s.category(s.guess_category(&t)).unwrap().name.clone()
+        };
+        assert_eq!(cat("Martin Otieno"), "Other");
+        assert_eq!(cat("Florence Wanjiku"), "Other");
+        assert_eq!(cat("Shelly Akinyi"), "Other");
+        assert_eq!(cat("Quick Mart Kilimani"), "Groceries");
+        assert_eq!(cat("Naivas Supermarket"), "Groceries");
+        assert_eq!(cat("Goodlife Pharmacy"), "Health");
+        assert_eq!(cat("Shell Westlands"), "Transport");
+        assert_eq!(cat("Kenya Power Prepaid"), "Bills");
+        assert_eq!(cat("Java House Rupa"), "Dining");
+    }
+
+    #[test]
+    fn unreadable_data_is_kept() {
+        let dir = std::env::temp_dir().join(format!("pesa-corrupt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("data.json");
+        std::fs::write(&p, "{ not json").unwrap();
+        let s = Store::load_or_seed(Some(p.clone()));
+        assert!(s.has_sample());
+        let kept = std::fs::read_dir(&dir).unwrap().filter_map(|e| e.ok()).any(|e| e.file_name().to_string_lossy().contains("unreadable"));
+        assert!(kept, "the unreadable file should be copied aside");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

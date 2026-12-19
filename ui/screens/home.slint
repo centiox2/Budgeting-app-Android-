@@ -303,7 +303,10 @@ export component HomeScreen inherits Rectangle {
                 // Rises into place on launch.
                 property <float> rise: root.shown ? 0 : 1;
                 animate rise { duration: Theme.ms(700ms); easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                VerticalLayout {
+                // The layout below is offset for the rise animation, which stops
+                // its size reaching the Flickable: pass it on explicitly.
+                min-height: panel-body.preferred-height;
+                panel-body := VerticalLayout {
                     y: panel.rise * 48px;
                     opacity: 1 - panel.rise;
                     padding-left: 20px;
