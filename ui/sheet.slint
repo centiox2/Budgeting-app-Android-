@@ -1,0 +1,110 @@
+import { Theme } from "theme.slint";
+import { SheetSurface } from "components.slint";
+
+// The entry being typed in the add sheet; shared with the Details page.
+export global Draft {
+    in-out property <int> kind: 0;             // 0 expense · 1 income
+    in-out property <string> digits: "";
+    in-out property <int> category: -1;
+    in-out property <string> method: "M-Pesa";
+    in-out property <int> day: 0;              // days ago
+    in-out property <string> place;
+    in-out property <string> note;
+    in-out property <bool> repeats;
+    in-out property <bool> split;
+    out property <int> amount: digits == "" ? 0 : digits.to-float();
+    // What is actually recorded (your half when split).
+    out property <int> share: split ? ceil(amount / 2) : amount;
+
+    public function press(key: string) {
+        if (key == "del") {
+            if (digits.character-count > 0) {
+                // Drop the last digit.
+                digits = digits.to-float() >= 10 ? "\{floor(digits.to-float() / 10)}" : "";
+            }
+            return;
+        }
+        if (digits == "" && (key == "0" || key == "00")) {
+            return;
+        }
+        if (digits.character-count + key.character-count > 7) {
+            return;
+        }
+        digits = digits + key;
+    }
+
+    public function reset(k: int, cat: int) {
+        kind = k;
+        digits = "";
+        category = cat;
+        method = k == 1 ? "Bank" : "M-Pesa";
+        day = 0;
+        place = "";
+        note = "";
+        repeats = false;
+        split = false;
+    }
+}
+
+// A bottom sheet that slides up over a fading backdrop and can be dragged
+// down to dismiss (design §5 "Bottom sheet", §6 Motion).
+export component BottomSheet inherits Rectangle {
+    in property <bool> open;
+    in property <length> bottom-inset;
+    in property <length> top-gap: 60px;
+    in property <float> dim: 0.62;
+    in property <length> pad: 20px;
+    in property <length> lift: 0px;   // on-screen keyboard height
+    callback dismiss;
+
+    property <length> drag: 0;
+    property <bool> dragging: false;
+    visible: root.open || sheet.y < root.height - 1px;
+
+    backdrop := Rectangle {
+        background: Theme.backdrop;
+        opacity: root.open ? root.dim * (1 - root.drag / max(1px, sheet.height)) : 0;
+        animate opacity { duration: Theme.ms(root.dragging ? 0ms : 320ms); easing: ease-out; }
+        TouchArea {
+            clicked => { root.dismiss(); }
+        }
+    }
+
+    sheet := SheetSurface {
+        height: min(body.preferred-height + 28px, root.height - root.top-gap - root.lift);
+        y: (root.open ? root.height - self.height - root.lift : root.height + 10px) + root.drag;
+        animate y { duration: Theme.ms(root.dragging ? 0ms : 460ms); easing: cubic-bezier(0.32, 0.72, 0, 1); }
+        // Swallow taps so they don't reach the backdrop.
+        TouchArea { }
+        Flickable {
+            y: 28px;
+            height: parent.height - 28px;
+            content-height: body.preferred-height;
+            interactive: body.preferred-height > self.height;
+            body := VerticalLayout {
+                padding-left: root.pad;
+                padding-right: root.pad;
+                padding-bottom: root.bottom-inset + 18px;
+                @children
+            }
+        }
+        // Grab area: drag the top strip down to dismiss.
+        TouchArea {
+            y: 0;
+            height: 28px;
+            moved => {
+                root.dragging = true;
+                root.drag = max(0px, self.mouse-y - self.pressed-y);
+            }
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                    root.dragging = false;
+                    if (root.drag > 90px) {
+                        root.dismiss();
+                    }
+                    root.drag = 0;
+                }
+            }
+        }
+    }
+}

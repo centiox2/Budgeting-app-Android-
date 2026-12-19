@@ -1,0 +1,313 @@
+import { Theme, Type, Fmt } from "../theme.slint";
+import { Icon } from "../icons.slint";
+import { App } from "../state.slint";
+import { Pressable, ProgressBar, TxRowView, SectionHeader, QuickLog, Tx } from "../components.slint";
+
+component Blob inherits Rectangle {
+    in property <color> tone;
+    in property <float> period: 17;
+    in property <float> phase: 0;
+    in property <float> t;
+    in property <length> size: 300px;
+    in property <length> cx;
+    in property <length> cy;
+    in property <length> ax: 40px;
+    in property <length> ay: 30px;
+    property <angle> a: (t / period + phase) * 360deg;
+    property <float> breathe: 1 + 0.12 * sin(a * 2 + 40deg);
+    width: size * breathe;
+    height: size * (2 - breathe);
+    x: cx + ax * sin(a) - self.width / 2;
+    y: cy + ay * cos(a * 0.8 + 30deg) - self.height / 2;
+    border-radius: min(self.width, self.height) / 2;
+    background: @radial-gradient(circle, tone 0%, tone.transparentize(0.55) 38%, tone.transparentize(1) 70%);
+}
+
+// Five soft blobs drifting behind the balance (design §5 "Liquid header").
+// Each one follows its own 13–23s Lissajous loop and gently breathes in size.
+export component LiquidHeader inherits Rectangle {
+    in property <bool> running: true;
+    background: Theme.night;
+    clip: true;
+    property <float> t: running && !Theme.reduce-motion ? animation-tick() / 1ms / 1000 : 0;
+    property <float> w: self.width / 1px;
+    property <float> h: self.height / 1px;
+
+    Blob { tone: #07150F.mix(Theme.night, 0.5); t: root.t; period: 21; phase: 0.1; size: 420px; cx: root.width * 0.25; cy: root.height * 0.9; ax: 60px; ay: 30px; }
+    Blob { tone: Theme.shade; t: root.t; period: 19; phase: 0.35; size: 440px; cx: root.width * 0.15; cy: root.height * 0.1; ax: 50px; ay: 40px; }
+    Blob { tone: Theme.primary; t: root.t; period: 23; phase: 0.6; size: 360px; cx: root.width * 0.55; cy: root.height * 0.55; ax: 70px; ay: 30px; }
+    Blob { tone: Theme.vivid; t: root.t; period: 15; phase: 0.2; size: 380px; cx: root.width * 0.92; cy: root.height * 0.08; ax: 36px; ay: 40px; }
+    Blob { tone: Theme.mint.transparentize(0.55); t: root.t; period: 13; phase: 0.75; size: 250px; cx: root.width * 0.85; cy: root.height * 0.2; ax: 30px; ay: 34px; }
+    // Grounding shade at the bottom keeps the content panel edge crisp.
+    Rectangle {
+        y: parent.height * 0.55;
+        height: parent.height * 0.45;
+        background: @linear-gradient(180deg, Theme.night.transparentize(1) 0%, Theme.night.transparentize(0.45) 100%);
+    }
+    @children
+}
+
+component QuickLogCard inherits Pressable {
+    in property <QuickLog> item;
+    in property <int> index;
+    in property <bool> shown;
+    height: 64px;
+    border-radius: 16px;
+    background: self.pressed ? Theme.tint-100 : Theme.tint-50;
+    press-scale: 94%;
+    accessible-role: button;
+    accessible-label: "Log again: " + item.title + " " + item.amount;
+    property <float> appear: shown ? 1 : 0;
+    animate appear { duration: Theme.ms(shown ? 600ms : 0ms); delay: Theme.ms(shown ? 120ms + index * 70ms : 0ms); easing: cubic-bezier(0.22, 1, 0.36, 1); }
+    opacity: appear;
+    animate background { duration: 150ms; }
+    VerticalLayout {
+        x: 14px + (1 - root.appear) * 20px;
+        alignment: center;
+        spacing: 2px;
+        Text {
+            text: root.item.title;
+            font-size: Type.caption;
+            color: Theme.text-2;
+            overflow: elide;
+            width: root.width - 28px;
+        }
+        Text {
+            text: Fmt.num(root.item.amount);
+            font-size: 17px;
+            font-weight: 700;
+            color: Theme.text;
+        }
+    }
+}
+
+export component HomeScreen inherits Rectangle {
+    in property <bool> shown;
+    in property <length> top-inset;
+    in property <length> bottom-space;
+    callback open-settings;
+    callback see-all;
+    callback open-budgets;
+    callback open-tx(Tx);
+    callback quick-logged;
+
+    background: Theme.surface;
+
+    property <length> header-h: 300px + top-inset;
+    property <float> scroll: clamp(-flick.content-y / 1px, 0, 400);
+    // Balance counts up on entry and glides to new values after each save.
+    property <float> balance: shown ? App.left : 0;
+    animate balance { duration: Theme.ms(1200ms); easing: cubic-bezier(0.16, 1, 0.3, 1); }
+
+    header := LiquidHeader {
+        y: 0;
+        height: root.header-h + 40px;
+        running: root.shown;
+    }
+
+    flick := Flickable {
+        content-height: content.preferred-height + root.bottom-space;
+        content := VerticalLayout {
+            // ── Header block (scrolls with a gentle parallax)
+            Rectangle {
+                height: root.header-h - 28px;
+                VerticalLayout {
+                    y: root.scroll * 0.35px;
+                    opacity: 1 - root.scroll / 260;
+                    padding-left: 24px;
+                    padding-right: 24px;
+                    padding-top: root.top-inset + 28px;
+                    padding-bottom: 22px;
+                    spacing: 0px;
+                    HorizontalLayout {
+                        height: 44px;
+                        Text {
+                            text: App.greeting;
+                            font-size: 16px;
+                            font-weight: 500;
+                            color: #FFFFFFE6;
+                            vertical-alignment: center;
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        Pressable {
+                            width: 44px;
+                            border-radius: 22px;
+                            background: self.pressed ? #FFFFFF3A : #FFFFFF29;
+                            accessible-role: button;
+                            accessible-label: "Profile and theme";
+                            clicked => { root.open-settings(); }
+                            Text {
+                                text: App.initial;
+                                color: #FFFFFF;
+                                font-size: 16px;
+                                font-weight: 700;
+                            }
+                        }
+                    }
+                    Rectangle { vertical-stretch: 1; }
+                    Text {
+                        text: "Left to spend in " + App.month;
+                        font-size: 14px;
+                        font-weight: 500;
+                        color: Theme.mint.mix(#FFFFFF, 0.25);
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        spacing: 8px;
+                        Text {
+                            text: "KES";
+                            font-size: Type.display;
+                            font-weight: 700;
+                            letter-spacing: -1.2px;
+                            color: #FFFFFF;
+                        }
+                        Text {
+                            text: Fmt.num(round(root.balance));
+                            font-size: Type.display;
+                            font-weight: 700;
+                            letter-spacing: -1.3px;
+                            color: #FFFFFF;
+                        }
+                    }
+                    Rectangle { height: 14px; }
+                    ProgressBar {
+                        height: 8px;
+                        progress: App.spent-progress;
+                        shown: root.shown;
+                        delay: 250ms;
+                        fill: Theme.mint;
+                        track: #FFFFFF26;
+                    }
+                    Rectangle { height: 14px; }
+                    HorizontalLayout {
+                        Text {
+                            text: "Safe today ";
+                            font-size: 14px;
+                            color: #FFFFFFD0;
+                        }
+                        Text {
+                            text: "KES " + Fmt.num(App.safe-today);
+                            font-size: 14px;
+                            font-weight: 700;
+                            color: #FFFFFF;
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        Text {
+                            text: App.days-left == 1 ? "Last day" : "\{App.days-left} days left";
+                            font-size: 14px;
+                            color: #FFFFFFD0;
+                        }
+                    }
+                }
+            }
+
+            // ── Content panel
+            panel := Rectangle {
+                background: Theme.surface;
+                border-top-left-radius: 28px;
+                border-top-right-radius: 28px;
+                // Rises into place on launch.
+                property <float> rise: root.shown ? 0 : 1;
+                animate rise { duration: Theme.ms(700ms); easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                VerticalLayout {
+                    y: panel.rise * 48px;
+                    opacity: 1 - panel.rise;
+                    padding-left: 20px;
+                    padding-right: 20px;
+                    padding-top: 26px;
+                    spacing: 14px;
+
+                    SectionHeader {
+                        title: "Log again";
+                        trailing: "One tap saves it";
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        for q[i] in App.quick-logs: QuickLogCard {
+                            horizontal-stretch: 1;
+                            preferred-width: 100px;
+                            item: q;
+                            index: i;
+                            shown: root.shown;
+                            clicked => {
+                                App.quick-log(i);
+                                root.quick-logged();
+                            }
+                        }
+                    }
+                    Rectangle { height: 4px; }
+                    SectionHeader {
+                        title: "Today";
+                        trailing: "See all";
+                        link: true;
+                        trailing-clicked => { root.see-all(); }
+                    }
+                    VerticalLayout {
+                        for tx[i] in App.today: TxRowView {
+                            tx: tx;
+                            index: i;
+                            shown: root.shown;
+                            last: i == App.today.length - 1;
+                            clicked => { root.open-tx(tx); }
+                        }
+                        if App.today.length == 0: Rectangle {
+                            height: 84px;
+                            border-radius: 16px;
+                            background: Theme.tint-50;
+                            Text {
+                                text: "Nothing logged yet today.\nTap + to add your first expense.";
+                                horizontal-alignment: center;
+                                font-size: Type.body-s;
+                                color: Theme.text-2;
+                            }
+                        }
+                    }
+                    if App.alert != "": Pressable {
+                        height: 60px;
+                        border-radius: 16px;
+                        background: Theme.warning-bg;
+                        press-scale: 98%;
+                        accessible-role: button;
+                        accessible-label: App.alert;
+                        clicked => { root.open-budgets(); }
+                        HorizontalLayout {
+                            padding-left: 18px;
+                            padding-right: 18px;
+                            spacing: 12px;
+                            Rectangle {
+                                y: (parent.height - 8px) / 2;
+                                width: 8px;
+                                height: 8px;
+                                border-radius: 4px;
+                                background: Theme.warning-text;
+                                // Soft pulse to draw the eye, once per 2.4s.
+                                property <float> p: Theme.reduce-motion || !root.shown ? 0 : mod(animation-tick() / 1ms, 2400) / 2400;
+                                Rectangle {
+                                    width: 8px + 12px * parent.p;
+                                    height: self.width;
+                                    border-radius: self.width / 2;
+                                    background: Theme.warning-text.transparentize(0.6 + 0.4 * parent.p);
+                                }
+                            }
+                            Text {
+                                text: App.alert;
+                                font-size: Type.body-s;
+                                color: Theme.text;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                overflow: elide;
+                            }
+                            Icon {
+                                y: (parent.height - self.height) / 2;
+                                name: "chevron";
+                                size: 16px;
+                                color: Theme.text-2;
+                            }
+                        }
+                    }
+                    Rectangle { height: 8px; }
+                }
+            }
+        }
+    }
+}

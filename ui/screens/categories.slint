@@ -1,0 +1,180 @@
+import { Theme, Type, Fmt } from "../theme.slint";
+import { App } from "../state.slint";
+import { Icon } from "../icons.slint";
+import { Cat, CategoryTile, IconButton, Field, Pressable, DashedOutline } from "../components.slint";
+
+// Four-column grid of category tiles with a staggered pop-in.
+component CategoryGrid inherits Rectangle {
+    in property <[Cat]> items;
+    in property <int> selected: -1;
+    in property <bool> shown;
+    in property <int> offset;   // stagger offset across sections
+    callback picked(Cat);
+    property <length> gap: 8px;
+    property <length> tile-w: (self.width - 3 * gap) / 4;
+    property <length> tile-h: 80px;
+    height: ceil(items.length / 4) * (tile-h + gap) - (items.length > 0 ? gap : 0);
+    for c[i] in root.items: CategoryTile {
+        x: mod(i, 4) * (root.tile-w + root.gap);
+        y: floor(i / 4) * (root.tile-h + root.gap) + (1 - self.appear) * 10px;
+        width: root.tile-w;
+        height: root.tile-h;
+        icon: c.icon;
+        text: c.name;
+        group: c.group;
+        tinted-icon: true;
+        selected: c.id == root.selected;
+        property <float> appear: root.shown ? 1 : 0;
+        animate appear { duration: Theme.ms(root.shown ? 480ms : 0ms); delay: Theme.ms(root.shown ? (root.offset + i) * 28ms : 0ms); easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        opacity: self.appear;
+        clicked => { root.picked(c); }
+    }
+}
+
+component GroupHeader inherits HorizontalLayout {
+    in property <string> title;
+    in property <int> budget;
+    height: 24px;
+    Text {
+        text: root.title;
+        font-size: Type.section;
+        font-weight: 700;
+        color: Theme.text;
+        vertical-alignment: center;
+    }
+    Rectangle { horizontal-stretch: 1; }
+    if root.budget > 0: Text {
+        text: "KES " + Fmt.num(root.budget) + " budgeted";
+        font-size: Type.caption;
+        color: Theme.text-2;
+        vertical-alignment: center;
+    }
+}
+
+// mode: 0 = Categories tab · 1 = choose for an expense · 2 = choose for income · 3 = choose to set a budget
+export component CategoriesScreen inherits Rectangle {
+    in property <bool> shown;
+    in property <int> mode: 0;
+    in property <int> selected: -1;
+    in property <length> top-inset;
+    in property <length> bottom-space;
+    callback back;
+    callback picked(Cat);
+    callback create;
+    background: Theme.surface-alt;
+
+    property <string> query;
+
+    Flickable {
+        content-height: col.preferred-height;
+        col := VerticalLayout {
+            padding-top: root.top-inset + 16px;
+            padding-left: 20px;
+            padding-right: 20px;
+            padding-bottom: root.bottom-space;
+            spacing: 14px;
+
+            HorizontalLayout {
+                height: 44px;
+                spacing: 12px;
+                if root.mode != 0: IconButton {
+                    icon: "back";
+                    label: "Back";
+                    fill: Theme.surface;
+                    clicked => { root.back(); }
+                }
+                Text {
+                    text: root.mode == 0 ? "Categories" : root.mode == 3 ? "Set a budget" : "Choose category";
+                    font-size: root.mode == 0 ? Type.title : Type.title-s;
+                    font-weight: 700;
+                    letter-spacing: root.mode == 0 ? -0.5px : 0;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    horizontal-alignment: root.mode == 0 ? left : center;
+                    horizontal-stretch: 1;
+                }
+                if root.mode != 0: Rectangle { width: 44px; }
+            }
+
+            Field {
+                icon: "search";
+                placeholder: "Search categories";
+                text <=> root.query;
+                edited(t) => { App.search-categories(t); }
+            }
+
+            if root.mode != 2: VerticalLayout {
+                spacing: 10px;
+                GroupHeader { title: "Needs"; budget: App.needs-budget; }
+                CategoryGrid {
+                    items: App.needs;
+                    shown: root.shown;
+                    selected: root.selected;
+                    offset: 0;
+                    picked(c) => { root.picked(c); }
+                }
+            }
+            if root.mode != 2: VerticalLayout {
+                spacing: 10px;
+                GroupHeader { title: "Wants"; budget: App.wants-budget; }
+                CategoryGrid {
+                    items: App.wants;
+                    shown: root.shown;
+                    selected: root.selected;
+                    offset: App.needs.length;
+                    picked(c) => { root.picked(c); }
+                }
+            }
+            if root.mode != 2: VerticalLayout {
+                spacing: 10px;
+                GroupHeader { title: "Savings & giving"; budget: App.savings-budget; }
+                CategoryGrid {
+                    items: App.savings;
+                    shown: root.shown;
+                    selected: root.selected;
+                    offset: App.needs.length + App.wants.length;
+                    picked(c) => { root.picked(c); }
+                }
+            }
+            if root.mode == 0 || root.mode == 2: VerticalLayout {
+                spacing: 10px;
+                GroupHeader { title: "Income"; budget: 0; }
+                CategoryGrid {
+                    items: App.income;
+                    shown: root.shown;
+                    selected: root.selected;
+                    offset: root.mode == 2 ? 0 : App.needs.length + App.wants.length + App.savings.length;
+                    picked(c) => { root.picked(c); }
+                }
+            }
+
+            Rectangle { height: 6px; }
+            Pressable {
+                height: 56px;
+                border-radius: 16px;
+                accessible-role: button;
+                accessible-label: "Create a category";
+                clicked => { root.create(); }
+                background: self.pressed ? Theme.tint-50 : transparent;
+                DashedOutline { width: 100%; height: 100%; }
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 8px;
+                    Icon {
+                        y: (parent.height - self.height) / 2;
+                        name: "plus";
+                        size: 18px;
+                        color: Theme.text;
+                    }
+                    Text {
+                        text: "Create a category";
+                        font-size: Type.body;
+                        font-weight: 600;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+}

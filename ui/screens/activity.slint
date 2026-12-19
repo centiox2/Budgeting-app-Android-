@@ -1,0 +1,143 @@
+import { Theme, Type, Fmt } from "../theme.slint";
+import { App } from "../state.slint";
+import { IconButton, FilterPill, TxRowView, Field, Tx } from "../components.slint";
+
+export component ActivityScreen inherits Rectangle {
+    in property <bool> shown;
+    in property <length> top-inset;
+    in property <length> bottom-space;
+    callback open-tx(Tx);
+    background: Theme.surface;
+
+    property <bool> searching: false;
+    property <string> query;
+
+    VerticalLayout {
+        padding-top: root.top-inset + 16px;
+        padding-left: 20px;
+        padding-right: 20px;
+        spacing: 14px;
+
+        HorizontalLayout {
+            height: 44px;
+            Text {
+                text: "Activity";
+                font-size: Type.title;
+                font-weight: 700;
+                letter-spacing: -0.5px;
+                color: Theme.text;
+                vertical-alignment: center;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            IconButton {
+                icon: root.searching ? "close" : "search";
+                label: root.searching ? "Close search" : "Search";
+                clicked => {
+                    root.searching = !root.searching;
+                    if (!root.searching) {
+                        root.query = "";
+                        App.search-activity("");
+                    }
+                }
+            }
+        }
+
+        // Search field folds open under the title.
+        Rectangle {
+            height: root.searching ? 52px : 0px;
+            clip: true;
+            animate height { duration: Theme.ms(300ms); easing: cubic-bezier(0.22, 1, 0.36, 1); }
+            Field {
+                y: 0;
+                height: 52px;
+                icon: "search";
+                placeholder: "Search by name, category or note";
+                text <=> root.query;
+                edited(t) => { App.search-activity(t); }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            for label[i] in ["All", "Spent", "Received", "M-Pesa"]: FilterPill {
+                text: label;
+                active: App.activity-filter == i;
+                clicked => {
+                    App.activity-filter = i;
+                    App.set-filter(i);
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 10px;
+            height: 70px;
+            Rectangle {
+                border-radius: 16px;
+                background: Theme.tint-50;
+                VerticalLayout {
+                    padding-left: 14px;
+                    alignment: center;
+                    spacing: 2px;
+                    Text { text: "Spent this week"; font-size: Type.caption; color: Theme.text-2; }
+                    Text { text: Fmt.num(App.week-spent); font-size: 20px; font-weight: 700; color: Theme.text; }
+                }
+            }
+            Rectangle {
+                border-radius: 16px;
+                background: Theme.tint-50;
+                VerticalLayout {
+                    padding-left: 14px;
+                    alignment: center;
+                    spacing: 2px;
+                    Text { text: "Received"; font-size: Type.caption; color: Theme.text-2; }
+                    Text { text: "+" + Fmt.num(App.received-total); font-size: 20px; font-weight: 700; color: Theme.income-text; }
+                }
+            }
+        }
+
+        Flickable {
+            vertical-stretch: 1;
+            content-height: rows.preferred-height + root.bottom-space;
+            rows := VerticalLayout {
+            alignment: start;
+            for row[i] in App.activity: Rectangle {
+                height: row.header ? 44px : 64px;
+                if row.header: HorizontalLayout {
+                    padding-top: 14px;
+                    Text {
+                        text: row.label;
+                        font-size: Type.body-s;
+                        font-weight: 600;
+                        color: Theme.text-2;
+                        vertical-alignment: center;
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    Text {
+                        text: row.total;
+                        font-size: Type.body-s;
+                        color: Theme.text-2;
+                        vertical-alignment: center;
+                    }
+                }
+                if !row.header: TxRowView {
+                    tx: row.tx;
+                    index: min(i, 12);
+                    shown: root.shown;
+                    last: i + 1 >= App.activity.length || App.activity[i + 1].header;
+                    clicked => { root.open-tx(row.tx); }
+                }
+            }
+            }
+        }
+        if App.activity.length == 0: Rectangle {
+            height: 120px;
+            Text {
+                text: "No matching activity";
+                font-size: Type.body-s;
+                color: Theme.text-2;
+            }
+        }
+    }
+}

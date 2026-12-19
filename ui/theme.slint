@@ -1,0 +1,106 @@
+// Design tokens. Every colour on screen comes from `Theme`, which is fed by an
+// accent palette (Emerald, Ocean, Plum, Ember, Graphite) crossed with light
+// or dark surfaces. The window animates every token, so switching theme
+// cross-fades the whole app instead of snapping.
+
+export struct Accent {
+    name: string,
+    night: color,      // darkest header base
+    deep: color,       // ink-like accent shade (dark buttons, summary card)
+    primary: color,    // buttons, selection, active tab
+    vivid: color,      // liquid blob
+    mint: color,       // highlight on dark backgrounds
+    shade: color,      // second blob tone
+    positive: color,   // income text on light surfaces
+    savings: color,    // savings & giving group
+}
+
+export global Palettes {
+    out property <[Accent]> accents: [
+        { name: "Emerald", night: #0D1F17, deep: #10231B, primary: #0A7D55, vivid: #12936A, mint: #5CD6A4, shade: #0E5A40, positive: #0A6B49, savings: #2848A8 },
+        { name: "Ocean",   night: #0A1828, deep: #0E1E33, primary: #1D5FD1, vivid: #2F7BEA, mint: #7CC4FF, shade: #163F86, positive: #0A6B49, savings: #0F7A6C },
+        { name: "Plum",    night: #1A1026, deep: #1E1430, primary: #6D3FD4, vivid: #8B5CF6, mint: #C9B2FF, shade: #4A2A99, positive: #0A6B49, savings: #1F5FB8 },
+        { name: "Ember",   night: #24110B, deep: #2A140D, primary: #C2410C, vivid: #EA6A2A, mint: #FFC08A, shade: #8A2E0A, positive: #0A6B49, savings: #2848A8 },
+        { name: "Graphite",night: #121417, deep: #16181C, primary: #2B2F36, vivid: #4B5563, mint: #D1D5DB, shade: #30343B, positive: #0A6B49, savings: #2848A8 },
+    ];
+}
+
+export global Theme {
+    // Inputs
+    in-out property <int> accent: 0;
+    in-out property <bool> dark: false;
+    in-out property <bool> reduce-motion: false;
+
+    // Animated tokens, written by ThemeAnimator in app.slint.
+    in-out property <color> night: #0D1F17;
+    in-out property <color> deep: #10231B;
+    in-out property <color> primary: #0A7D55;
+    in-out property <color> vivid: #12936A;
+    in-out property <color> mint: #5CD6A4;
+    in-out property <color> shade: #0E5A40;
+    in-out property <color> savings: #2848A8;
+    in-out property <color> positive: #0A6B49;
+
+    in-out property <color> surface: #FFFFFF;
+    in-out property <color> surface-alt: #F7F9F8;
+    in-out property <color> text: #10231B;
+    in-out property <color> text-2: #4A5D54;
+    in-out property <color> border: #DCE4E0;
+    in-out property <color> divider: #EEF2EF;
+    in-out property <color> key: #F3F6F4;
+    in-out property <color> track: #EEF3F0;
+
+    // Derived tints: a whisper of the accent over the surface.
+    out property <color> tint-100: dark ? surface.mix(primary, 0.78) : surface.mix(primary, 0.90);
+    out property <color> tint-50: dark ? surface.mix(primary, 0.88) : surface.mix(primary, 0.95);
+    out property <color> on-primary: #FFFFFF;
+    // A filled "dark button": ink on light, accent-tinted light on dark.
+    out property <color> strong: dark ? #F3F5F4 : deep;
+    out property <color> on-strong: dark ? #0B0D0C : #FFFFFF;
+    out property <color> accent-text: dark ? primary.mix(#FFFFFF, 0.45) : primary;
+
+    out property <color> warning: #E08A3C;
+    out property <color> warning-text: dark ? #F2A170 : #C8531F;
+    out property <color> warning-bg: dark ? #3A2216 : #FDF0E8;
+    out property <color> savings-bg: dark ? surface.mix(savings, 0.78) : #E8EEFB;
+    out property <color> savings-text: dark ? savings.mix(#FFFFFF, 0.4) : savings;
+    out property <color> income-text: dark ? #6EDBAA : positive;
+    out property <color> backdrop: night.mix(#000000, 0.75);
+
+    // Motion. All durations go through `ms()` so Reduce Motion zeroes them.
+    pure public function ms(d: duration) -> duration {
+        return reduce-motion ? 0ms : d;
+    }
+}
+
+export global Type {
+    out property <length> amount-xl: 52px;
+    out property <length> display: 44px;
+    out property <length> title-l: 34px;
+    out property <length> title: 28px;
+    out property <length> title-s: 20px;
+    out property <length> section: 16px;
+    out property <length> body: 15px;
+    out property <length> body-s: 14px;
+    out property <length> caption: 12px;
+    out property <length> micro: 11px;
+}
+
+// "48,250" — integer with thousands separators.
+export global Fmt {
+    pure function pad3(n: int) -> string {
+        return n < 10 ? "00\{n}" : n < 100 ? "0\{n}" : "\{n}";
+    }
+    pure function pos(v: int) -> string {
+        if (v >= 1000000) {
+            return "\{floor(v / 1000000)},\{pad3(mod(floor(v / 1000), 1000))},\{pad3(mod(v, 1000))}";
+        }
+        if (v >= 1000) {
+            return "\{floor(v / 1000)},\{pad3(mod(v, 1000))}";
+        }
+        return "\{v}";
+    }
+    pure public function num(v: int) -> string {
+        return v < 0 ? "−" + pos(-v) : pos(v);
+    }
+}

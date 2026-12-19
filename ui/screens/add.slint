@@ -1,0 +1,432 @@
+import { Theme, Type, Fmt } from "../theme.slint";
+import { App } from "../state.slint";
+import { Icon } from "../icons.slint";
+import { Draft, BottomSheet } from "../sheet.slint";
+import { Segmented, IconButton, CategoryTile, Chip, Keypad, Button, Cat, Pressable, Field, Switch, ListAction, Groups } from "../components.slint";
+
+// The heart of the app: amount → category → save, in three taps.
+export component AddSheet inherits Rectangle {
+    in property <bool> open;
+    in property <length> top-inset;
+    in property <length> bottom-inset;
+    callback close;
+    callback details;
+    callback more;
+    callback saved;
+
+    property <[Cat]> tiles: Draft.kind == 1 ? App.pinned-income : App.pinned-expense;
+    property <bool> custom-selected: Draft.category >= 0 && !App.is-pinned(Draft.category);
+    property <bool> can-save: Draft.amount > 0 && Draft.category >= 0;
+    property <percent> bump: 100%;
+
+    function key(k: string) {
+        Draft.press(k);
+        root.bump = 108%;
+        bump-back.running = true;
+    }
+
+    bump-back := Timer {
+        interval: 90ms;
+        running: false;
+        triggered => {
+            root.bump = 100%;
+            self.running = false;
+        }
+    }
+
+    sheet := BottomSheet {
+        open: root.open;
+        bottom-inset: root.bottom-inset;
+        dim: 0.82;
+        top-gap: 40px;
+        dismiss => { root.close(); }
+
+        VerticalLayout {
+            spacing: 14px;
+
+            HorizontalLayout {
+                height: 48px;
+                Segmented {
+                    width: 192px;
+                    items: ["Expense", "Income"];
+                    selected: Draft.kind;
+                    changed(i) => {
+                        if (i != Draft.kind) {
+                            Draft.kind = i;
+                            Draft.category = i == 1 ? (App.pinned-income.length > 0 ? App.pinned-income[0].id : -1) : (App.pinned-expense.length > 0 ? App.pinned-expense[0].id : -1);
+                            Draft.method = i == 1 ? "Bank" : "M-Pesa";
+                        }
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                IconButton {
+                    y: 2px;
+                    icon: "close";
+                    label: "Close";
+                    clicked => { root.close(); }
+                }
+            }
+
+            // Amount with a live budget hint
+            VerticalLayout {
+                spacing: 2px;
+                padding-top: 4px;
+                HorizontalLayout {
+                    alignment: center;
+                    height: 64px;
+                    property <length> big: Draft.digits.character-count > 5 ? 44px : Type.amount-xl;
+                    Text {
+                        text: Draft.kind == 1 ? "+KES" : "KES";
+                        font-size: parent.big * 0.42;
+                        font-weight: 700;
+                        letter-spacing: -0.6px;
+                        color: Theme.text-2;
+                        vertical-alignment: bottom;
+                        height: 52px;
+                    }
+                    amount := Text {
+                        text: Draft.amount == 0 ? "0" : Fmt.num(Draft.amount);
+                        font-size: parent.big;
+                        font-weight: 700;
+                        letter-spacing: -1.5px;
+                        color: Draft.amount == 0 ? Theme.text-2.transparentize(0.5) : Theme.text;
+                        vertical-alignment: center;
+                        transform-scale-x: root.bump;
+                        transform-scale-y: root.bump;
+                        transform-origin: { x: self.width / 2, y: self.height * 0.8 };
+                        animate transform-scale-x, transform-scale-y { duration: Theme.ms(180ms); easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
+                        animate font-size { duration: Theme.ms(220ms); easing: ease-out; }
+                    }
+                    // Blinking caret
+                    Rectangle {
+                        width: 6px;
+                        Rectangle {
+                            x: 3px;
+                            y: (parent.height - self.height) / 2 + 2px;
+                            width: 2.5px;
+                            height: 44px;
+                            background: Theme.primary;
+                            opacity: root.open && !Theme.reduce-motion ? (mod(animation-tick() / 1ms, 1060) < 560 ? 1 : 0) : 1;
+                        }
+                    }
+                }
+                Text {
+                    text: App.hint(Draft.kind, Draft.category, Draft.amount);
+                    font-size: Type.body-s;
+                    color: Theme.text-2;
+                    horizontal-alignment: center;
+                }
+            }
+
+            // 7 pinned categories + More
+            Rectangle {
+                height: 2 * 66px + 8px;
+                property <length> gap: 8px;
+                property <length> tw: (self.width - 3 * gap) / 4;
+                for c[i] in root.tiles: CategoryTile {
+                    x: mod(i, 4) * (parent.tw + parent.gap);
+                    y: floor(i / 4) * (66px + parent.gap);
+                    width: parent.tw;
+                    height: 66px;
+                    icon: c.icon;
+                    text: c.name;
+                    group: c.group;
+                    selected: Draft.category == c.id;
+                    clicked => { Draft.category = c.id; }
+                }
+                CategoryTile {
+                    x: 3 * (parent.tw + parent.gap);
+                    y: 66px + parent.gap;
+                    width: parent.tw;
+                    height: 66px;
+                    icon: root.custom-selected ? App.category-icon(Draft.category) : "plus";
+                    text: root.custom-selected ? App.category-name(Draft.category) : "More";
+                    dashed: !root.custom-selected;
+                    selected: root.custom-selected;
+                    clicked => { root.more(); }
+                }
+            }
+
+            // Detail chips
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Chip {
+                    text: Draft.method;
+                    dot: true;
+                    clicked => { root.details(); }
+                }
+                Chip {
+                    text: App.day-label(Draft.day);
+                    clicked => { root.details(); }
+                }
+                Chip {
+                    text: Draft.note != "" ? Draft.note : Draft.place != "" ? Draft.place : "Note";
+                    icon: Draft.note != "" || Draft.place != "" ? "" : "plus";
+                    max-width: 150px;
+                    clicked => { root.details(); }
+                }
+            }
+
+            Keypad {
+                key(k) => { root.key(k); }
+            }
+
+            Button {
+                text: !root.can-save ? (Draft.amount == 0 ? "Type an amount" : "Pick a category")
+                    : Draft.kind == 1 ? "Save income" : "Save KES " + Fmt.num(Draft.share);
+                enabled: root.can-save;
+                clicked => {
+                    App.save-entry(Draft.kind, Draft.share, Draft.category, Draft.method, Draft.day, Draft.place, Draft.note, Draft.repeats);
+                    root.saved();
+                }
+            }
+        }
+    }
+}
+
+component OptionTile inherits Pressable {
+    horizontal-stretch: 1;
+    preferred-width: 90px;
+    in property <string> text;
+    in property <string> icon;
+    in property <bool> selected;
+    height: 48px;
+    border-radius: 14px;
+    press-scale: 95%;
+    background: selected ? Theme.tint-100 : Theme.surface;
+    border-width: selected ? 2px : 1px;
+    border-color: selected ? Theme.primary : Theme.border;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-checked: selected;
+    animate background, border-color { duration: Theme.ms(180ms); }
+    HorizontalLayout {
+        alignment: center;
+        spacing: 6px;
+        if root.icon != "": Icon {
+            y: (parent.height - self.height) / 2;
+            name: root.icon;
+            size: 16px;
+            color: Theme.text;
+        }
+        Text {
+            text: root.text;
+            font-size: Type.body-s;
+            font-weight: root.selected ? 700 : 500;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component FieldLabel inherits Text {
+    font-size: Type.body-s;
+    font-weight: 500;
+    color: Theme.text-2;
+}
+
+// "More details": payment method, date, place, note, repeat, split.
+export component DetailsPage inherits Rectangle {
+    in property <bool> open;
+    in property <length> keyboard;
+    in property <length> top-inset;
+    in property <length> bottom-inset;
+    callback done;
+
+    property <bool> picking-day: Draft.day > 1;
+    background: Theme.surface;
+    x: open ? 0 : self.width;
+    visible: open || self.x < self.width - 1px;
+    animate x { duration: Theme.ms(420ms); easing: cubic-bezier(0.32, 0.72, 0, 1); }
+
+    TouchArea { }   // block taps from reaching the sheet underneath
+
+    Flickable {
+        height: parent.height - (root.keyboard > 0 ? root.keyboard : done-bar.height);
+        content-height: col.preferred-height;
+        col := VerticalLayout {
+            padding-top: root.top-inset + 16px;
+            padding-left: 20px;
+            padding-right: 20px;
+            padding-bottom: 20px;
+            spacing: 12px;
+
+            HorizontalLayout {
+                height: 44px;
+                IconButton {
+                    icon: "back";
+                    label: "Back";
+                    clicked => { root.done(); }
+                }
+                Text {
+                    text: "Details";
+                    font-size: Type.title-s;
+                    font-weight: 700;
+                    color: Theme.text;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                Rectangle { width: 44px; }
+            }
+
+            Rectangle {
+                height: 64px;
+                border-radius: 16px;
+                background: Theme.tint-50;
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 18px;
+                    spacing: 12px;
+                    Rectangle {
+                        y: (parent.height - self.height) / 2;
+                        width: 40px;
+                        height: 40px;
+                        border-radius: 12px;
+                        background: Theme.surface;
+                        Icon {
+                            name: App.category-icon(Draft.category);
+                            color: Theme.accent-text;
+                        }
+                    }
+                    Text {
+                        text: App.category-name(Draft.category);
+                        font-size: Type.body;
+                        font-weight: 600;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    Text {
+                        text: (Draft.kind == 1 ? "+KES " : "KES ") + Fmt.num(Draft.share);
+                        font-size: 17px;
+                        font-weight: 700;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            Rectangle { height: 2px; }
+            FieldLabel { text: Draft.kind == 1 ? "Received via" : "Paid with"; }
+            HorizontalLayout {
+                spacing: 10px;
+                for m in (Draft.kind == 1 ? ["Bank", "M-Pesa", "Cash"] : ["M-Pesa", "Cash", "Card"]): OptionTile {
+                    text: m;
+                    selected: Draft.method == m;
+                    clicked => { Draft.method = m; }
+                }
+            }
+
+            FieldLabel { text: "When"; }
+            HorizontalLayout {
+                spacing: 10px;
+                OptionTile {
+                    text: "Today";
+                    selected: Draft.day == 0 && !root.picking-day;
+                    clicked => { Draft.day = 0; root.picking-day = false; }
+                }
+                OptionTile {
+                    text: "Yesterday";
+                    selected: Draft.day == 1 && !root.picking-day;
+                    clicked => { Draft.day = 1; root.picking-day = false; }
+                }
+                OptionTile {
+                    text: root.picking-day && Draft.day > 1 ? App.day-label(Draft.day) : "Pick";
+                    icon: "calendar";
+                    selected: root.picking-day;
+                    clicked => { root.picking-day = true; if (Draft.day < 2) { Draft.day = 2; } }
+                }
+            }
+            // Day strip: the last two weeks
+            Rectangle {
+                height: root.picking-day ? 64px : 0px;
+                clip: true;
+                animate height { duration: Theme.ms(320ms); easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                Flickable {
+                    content-width: strip.preferred-width;
+                    strip := HorizontalLayout {
+                        spacing: 8px;
+                        padding-top: 6px;
+                        for d in 13: Pressable {
+                            width: 52px;
+                            height: 52px;
+                            border-radius: 14px;
+                            property <int> offset: d + 2;
+                            background: Draft.day == self.offset ? Theme.strong : Theme.tint-50;
+                            animate background { duration: Theme.ms(160ms); }
+                            clicked => { Draft.day = self.offset; }
+                            Text {
+                                text: App.day-label(parent.offset);
+                                font-size: Type.caption;
+                                font-weight: 600;
+                                horizontal-alignment: center;
+                                wrap: word-wrap;
+                                width: parent.width - 6px;
+                                color: Draft.day == parent.offset ? Theme.on-strong : Theme.text;
+                            }
+                        }
+                    }
+                }
+            }
+
+            FieldLabel { text: "Where"; }
+            Field {
+                placeholder: "Shop, restaurant or person";
+                text <=> Draft.place;
+            }
+
+            FieldLabel { text: "Note"; }
+            Field {
+                multiline: true;
+                placeholder: "Add a note";
+                text <=> Draft.note;
+            }
+
+            Rectangle { height: 4px; }
+            ListAction {
+                icon: "repeat";
+                text: "Repeats every month";
+                chevron: false;
+                clicked => { Draft.repeats = !Draft.repeats; }
+                Switch {
+                    y: (parent.height - self.height) / 2;
+                    on: Draft.repeats;
+                    toggled(v) => { Draft.repeats = v; }
+                }
+            }
+            if Draft.kind == 0: ListAction {
+                icon: "people";
+                text: "Split evenly with someone";
+                chevron: false;
+                last: true;
+                clicked => { Draft.split = !Draft.split; }
+                Switch {
+                    y: (parent.height - self.height) / 2;
+                    on: Draft.split;
+                    toggled(v) => { Draft.split = v; }
+                }
+            }
+            if Draft.split && Draft.kind == 0: Text {
+                text: "You'll record your half: KES " + Fmt.num(Draft.share) + " of " + Fmt.num(Draft.amount);
+                font-size: Type.caption;
+                color: Theme.text-2;
+            }
+        }
+    }
+
+    done-bar := Rectangle {
+        y: parent.height - self.height;
+        height: 56px + 20px + root.bottom-inset;
+        background: Theme.surface;
+        Button {
+            x: 20px;
+            y: 6px;
+            width: parent.width - 40px;
+            text: "Done";
+            variant: 1;
+            clicked => { root.done(); }
+        }
+    }
+}

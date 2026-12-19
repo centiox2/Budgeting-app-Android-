@@ -1,0 +1,219 @@
+import { Theme, Type, Fmt } from "../theme.slint";
+import { App } from "../state.slint";
+import { Pressable, ProgressBar, Ring, Groups, DashedOutline } from "../components.slint";
+import { Icon } from "../icons.slint";
+
+export component BudgetsScreen inherits Rectangle {
+    in property <bool> shown;
+    in property <length> top-inset;
+    in property <length> bottom-space;
+    callback edit-budget(int);
+    callback add-budget;
+    background: Theme.surface;
+
+    property <bool> editing: false;
+    property <float> pct: App.budget-total > 0 ? App.spent-total / App.budget-total : 0;
+    // Percentage counts up with the ring.
+    property <float> shown-pct: shown ? pct : 0;
+    animate shown-pct { duration: Theme.ms(1200ms); delay: Theme.ms(150ms); easing: cubic-bezier(0.22, 1, 0.36, 1); }
+    property <float> shown-spent: shown ? App.spent-total : 0;
+    animate shown-spent { duration: Theme.ms(1200ms); delay: Theme.ms(150ms); easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
+    Flickable {
+        content-height: col.preferred-height;
+        col := VerticalLayout {
+            padding-top: root.top-inset + 16px;
+            padding-left: 20px;
+            padding-right: 20px;
+            padding-bottom: root.bottom-space;
+            spacing: 16px;
+
+            HorizontalLayout {
+                height: 44px;
+                Text {
+                    text: "Budgets";
+                    font-size: Type.title;
+                    font-weight: 700;
+                    letter-spacing: -0.5px;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Pressable {
+                    width: 64px;
+                    height: 40px;
+                    y: 2px;
+                    border-radius: 20px;
+                    border-width: root.editing ? 0 : 1px;
+                    border-color: Theme.border;
+                    background: root.editing ? Theme.strong : Theme.surface;
+                    accessible-role: button;
+                    accessible-label: root.editing ? "Done editing" : "Edit budgets";
+                    clicked => { root.editing = !root.editing; }
+                    animate background { duration: Theme.ms(200ms); }
+                    Text {
+                        text: root.editing ? "Done" : "Edit";
+                        font-size: Type.body-s;
+                        font-weight: 600;
+                        color: root.editing ? Theme.on-strong : Theme.text;
+                    }
+                }
+            }
+
+            // Summary card
+            Rectangle {
+                height: 116px;
+                border-radius: 22px;
+                background: Theme.dark ? Theme.surface.brighter(0.5) : Theme.deep;
+                clip: true;
+                // A slow sheen sweeping across the card.
+                Rectangle {
+                    property <float> t: root.shown && !Theme.reduce-motion ? mod(animation-tick() / 1ms, 9000) / 9000 : 0;
+                    x: -parent.width + parent.width * 2.4 * self.t;
+                    width: parent.width * 0.6;
+                    background: @linear-gradient(90deg, #FFFFFF00 0%, #FFFFFF0C 50%, #FFFFFF00 100%);
+                }
+                HorizontalLayout {
+                    padding: 18px;
+                    spacing: 16px;
+                    Rectangle {
+                        width: 76px;
+                        height: 76px;
+                        y: (parent.height - self.height) / 2;
+                        Ring {
+                            width: 76px;
+                            height: 76px;
+                            progress: root.pct;
+                            shown: root.shown;
+                            fill: root.pct >= 0.9 ? Theme.warning : Theme.mint;
+                        }
+                        Text {
+                            text: "\{round(root.shown-pct * 100)}%";
+                            font-size: 16px;
+                            font-weight: 700;
+                            color: #FFFFFF;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 3px;
+                        Text {
+                            text: App.month + " · \{App.days-left} days left";
+                            font-size: Type.caption;
+                            color: #FFFFFFB8;
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            Text {
+                                text: Fmt.num(round(root.shown-spent));
+                                font-size: 22px;
+                                font-weight: 700;
+                                color: #FFFFFF;
+                            }
+                            Text {
+                                text: " of " + Fmt.num(App.budget-total);
+                                font-size: 22px;
+                                font-weight: 700;
+                                color: #FFFFFF;
+                            }
+                        }
+                        Text {
+                            text: App.pace;
+                            font-size: Type.caption;
+                            color: #FFFFFFB8;
+                        }
+                    }
+                }
+            }
+
+            for b[i] in App.budgets: Pressable {
+                height: 72px;
+                press-scale: root.editing ? 97% : 100%;
+                background: self.pressed && root.editing ? Theme.tint-50 : transparent;
+                border-radius: 12px;
+                accessible-role: button;
+                accessible-label: b.name + ", " + b.spent + " of " + b.budget;
+                clicked => {
+                    if (root.editing) {
+                        root.edit-budget(b.id);
+                    }
+                }
+                property <float> appear: root.shown ? 1 : 0;
+                animate appear { duration: Theme.ms(root.shown ? 520ms : 0ms); delay: Theme.ms(root.shown ? 120ms + i * 55ms : 0ms); easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                opacity: self.appear;
+                VerticalLayout {
+                    y: (1 - parent.appear) * 16px;
+                    spacing: 8px;
+                    alignment: center;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        if root.editing: Icon {
+                            y: (parent.height - self.height) / 2;
+                            name: "pencil";
+                            size: 16px;
+                            color: Theme.accent-text;
+                        }
+                        Text {
+                            text: b.name;
+                            font-size: Type.body;
+                            font-weight: 600;
+                            color: Theme.text;
+                            horizontal-stretch: 1;
+                        }
+                        HorizontalLayout {
+                            Text {
+                                text: Fmt.num(b.spent);
+                                font-size: Type.body-s;
+                                font-weight: 700;
+                                color: b.spent > b.budget ? Theme.warning-text : Theme.text;
+                            }
+                            Text {
+                                text: " / " + Fmt.num(b.budget);
+                                font-size: Type.body-s;
+                                color: Theme.text-2;
+                            }
+                        }
+                    }
+                    ProgressBar {
+                        height: 8px;
+                        progress: b.progress;
+                        shown: root.shown;
+                        delay: 200ms + i * 70ms;
+                        fill: Groups.bar(b.group, b.warn);
+                    }
+                    Text {
+                        text: b.caption;
+                        font-size: Type.caption;
+                        color: Theme.text-2;
+                    }
+                }
+                if i < App.budgets.length - 1: Rectangle {
+                    y: parent.height + 7px;
+                    height: 1px;
+                    background: Theme.divider;
+                }
+            }
+            if root.editing: Pressable {
+                height: 52px;
+                border-radius: 16px;
+                background: self.pressed ? Theme.tint-50 : transparent;
+                accessible-role: button;
+                accessible-label: "Set a budget for another category";
+                clicked => { root.add-budget(); }
+                DashedOutline { width: 100%; height: 100%; }
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 8px;
+                    Icon { y: (parent.height - self.height) / 2; name: "plus"; size: 18px; color: Theme.text; }
+                    Text { text: "Budget another category"; font-size: Type.body-s; font-weight: 600; color: Theme.text; vertical-alignment: center; }
+                }
+            }
+            if App.budgets.length == 0: Text {
+                text: "No budgets yet. Tap Edit, then a category, to set one.";
+                wrap: word-wrap;
+                font-size: Type.body-s;
+                color: Theme.text-2;
+            }
+        }
+    }
+}

@@ -1,0 +1,84 @@
+import { Tx, ActivityRow, Cat, QuickLog } from "components.slint";
+
+export struct SavedInfo {
+    income: bool,
+    amount: int,
+    line: string,         // "Dining · M-Pesa"
+    cat-name: string,
+    spent-before: int,
+    spent: int,
+    budget: int,
+    warn: bool,
+    caption: string,
+    safe-today: int,
+    has-budget: bool,
+}
+
+// Everything the screens read, and every action they can take.
+// Rust (src/app.rs) fills the properties and implements the callbacks.
+export global App {
+    // Profile & header
+    in property <string> initial: "K";
+    in property <string> name: "Kamau";
+    in property <string> greeting: "Good evening";
+    in property <string> month: "December";
+    in property <int> left: 0;
+    in property <int> budget-total: 0;
+    in property <int> spent-total: 0;
+    in property <int> received-total: 0;
+    in property <float> spent-progress: 0;   // fraction of month budget left
+    in property <int> safe-today: 0;
+    in property <int> days-left: 0;
+
+    // Home
+    in property <[QuickLog]> quick-logs;
+    in property <[Tx]> today;
+    in property <string> alert;
+    in property <int> alert-category: -1;
+
+    // Activity
+    in property <[ActivityRow]> activity;
+    in property <int> week-spent: 0;
+    in-out property <int> activity-filter: 0;
+
+    // Categories
+    in property <[Cat]> pinned-expense;
+    in property <[Cat]> pinned-income;
+    in property <[Cat]> needs;
+    in property <[Cat]> wants;
+    in property <[Cat]> savings;
+    in property <[Cat]> income;
+    in property <int> needs-budget;
+    in property <int> wants-budget;
+    in property <int> savings-budget;
+
+    // Budgets
+    in property <[Cat]> budgets;
+    in property <string> pace;
+
+    // Saved screen
+    in property <SavedInfo> saved;
+
+    // Actions
+    pure callback hint(int /* kind */, int /* category */, int /* amount */) -> string;
+    pure callback category-name(int) -> string;
+    pure callback category-icon(int) -> string;
+    pure callback is-pinned(int) -> bool;
+    pure callback budget-of(int) -> int;
+    pure callback day-label(int /* days ago */) -> string;
+    callback save-entry(int /* kind */, int /* amount */, int /* category */, string /* method */, int /* day offset */, string /* place */, string /* note */, bool /* repeats */);
+    callback quick-log(int);
+    callback undo-last();
+    callback delete-tx(int);
+    callback set-filter(int);
+    callback search-activity(string);
+    callback search-categories(string);
+    callback create-category(string /* name */, int /* group */, string /* icon */, int /* budget */) -> int;
+    callback delete-category(int);
+    callback set-budget(int /* category */, int /* amount */);
+    callback set-accent(int);
+    callback set-dark(bool);
+    callback set-reduce-motion(bool);
+    callback set-name(string);
+    callback reset-data();
+}

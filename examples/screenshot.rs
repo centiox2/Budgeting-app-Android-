@@ -1,0 +1,190 @@
+//! Renders every screen headlessly with Slint's software renderer and writes
+//! PNGs, advancing a fake clock so animations settle (or are caught mid-way).
+//!
+//!     cargo run --example screenshot -- <out-dir>
+
+use pesa::{App, AppWindow, Draft};
+use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType};
+use slint::platform::{Platform, WindowAdapter, WindowEvent};
+use slint::{ComponentHandle, PhysicalSize};
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::Duration;
+
+thread_local! { static CLOCK: Cell<Duration> = const { Cell::new(Duration::ZERO) }; }
+
+struct Headless {
+    window: Rc<MinimalSoftwareWindow>,
+}
+
+impl Platform for Headless {
+    fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
+        Ok(self.window.clone())
+    }
+    fn duration_since_start(&self) -> Duration {
+        CLOCK.with(|c| c.get())
+    }
+}
+
+const W: u32 = 390;
+const H: u32 = 844;
+const SCALE: f32 = 2.0;
+
+thread_local! { static FRAME: std::cell::RefCell<Option<(Rc<MinimalSoftwareWindow>, Vec<PremultipliedRgbaColor>)>> = const { std::cell::RefCell::new(None) }; }
+
+fn advance(ms: u64) {
+    // Step in ~60 fps frames and draw each one, so bindings are evaluated the
+    // way they are on a device (animations start from what was on screen).
+    let mut left = ms;
+    while left > 0 {
+        let step = left.min(16);
+        CLOCK.with(|c| c.set(c.get() + Duration::from_millis(step)));
+        slint::platform::update_timers_and_animations();
+        FRAME.with(|f| {
+            if let Some((w, buf)) = f.borrow_mut().as_mut() {
+                let pw = (W as f32 * SCALE) as usize;
+                w.draw_if_needed(|r| {
+                    r.render(buf, pw);
+                });
+            }
+        });
+        left -= step;
+    }
+}
+
+fn shot(window: &MinimalSoftwareWindow, dir: &str, name: &str) {
+    let (pw, ph) = ((W as f32 * SCALE) as usize, (H as f32 * SCALE) as usize);
+    let mut buf = vec![PremultipliedRgbaColor::default(); pw * ph];
+    window.request_redraw();
+    window.draw_if_needed(|r| {
+        r.render(&mut buf, pw);
+    });
+    let mut bytes = Vec::with_capacity(pw * ph * 3);
+    for p in &buf {
+        // Opaque window background, so premultiplied == straight.
+        bytes.extend_from_slice(&[p.red, p.green, p.blue]);
+    }
+    let path = format!("{dir}/{name}.png");
+    let file = std::fs::File::create(&path).unwrap();
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), pw as u32, ph as u32);
+    enc.set_color(png::ColorType::Rgb);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.write_header().unwrap().write_image_data(&bytes).unwrap();
+    println!("wrote {path}");
+}
+
+fn main() {
+    let dir = std::env::args().nth(1).unwrap_or_else(|| "screenshots".into());
+    std::fs::create_dir_all(&dir).unwrap();
+    let data = std::env::temp_dir().join(format!("quick-add-shot-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data);
+
+    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    slint::platform::set_platform(Box::new(Headless { window: window.clone() })).unwrap();
+    window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: SCALE });
+    window.set_size(PhysicalSize::new((W as f32 * SCALE) as u32, (H as f32 * SCALE) as u32));
+
+    FRAME.with(|f| {
+        *f.borrow_mut() = Some((window.clone(), vec![PremultipliedRgbaColor::default(); (W as f32 * SCALE * H as f32 * SCALE) as usize]))
+    });
+    let ui: AppWindow = pesa::app::build(Some(data.clone())).unwrap();
+    ui.set_extra_top_inset(24.0);
+    ui.show().unwrap();
+    let app = ui.global::<App>();
+    let draft = ui.global::<Draft>();
+    let only: Vec<String> = std::env::args().skip(2).collect();
+    let want = |n: &str| only.is_empty() || only.iter().any(|o| n.starts_with(o.as_str()));
+
+    advance(3000);
+    if want("01") { shot(&window, &dir, "01-home"); }
+
+    // Mid-animation sanity frames
+    ui.set_add_open(true);
+    ui.invoke_open_add(0, 1);
+    draft.set_digits("650".into());
+    advance(180);
+    if want("02a") { shot(&window, &dir, "02a-add-opening"); }
+    advance(1200);
+    if want("02") { shot(&window, &dir, "02-add-expense"); }
+
+    ui.set_details_open(true);
+    draft.set_place("Java House, Rupa Mall".into());
+    draft.set_note("Lunch with the team".into());
+    advance(1200);
+    if want("03") { shot(&window, &dir, "03-details"); }
+    ui.set_details_open(false);
+    advance(800);
+
+    app.invoke_save_entry(0, 650, 1, "M-Pesa".into(), 0, "".into(), "".into(), false);
+    ui.set_saved_open(true);
+    ui.set_add_open(false);
+    for (i, step) in [100u64, 150, 150, 200, 300].iter().enumerate() {
+        advance(*step);
+        if want("04a") { shot(&window, &dir, &format!("04a-saved-reveal-{i}")); }
+    }
+    advance(2000);
+    if want("04") { shot(&window, &dir, "04-saved"); }
+    ui.set_saved_open(false);
+    advance(800);
+
+    ui.invoke_open_add(1, -1);
+    draft.set_digits("71000".into());
+    advance(1400);
+    if want("05") { shot(&window, &dir, "05-add-income"); }
+    ui.set_add_open(false);
+    advance(800);
+
+    ui.set_picker_mode(1);
+    advance(1500);
+    if want("06") { shot(&window, &dir, "06-choose-category"); }
+    ui.set_picker_mode(0);
+    advance(800);
+
+    ui.set_tab(1);
+    advance(1800);
+    if want("07") { shot(&window, &dir, "07-activity"); }
+
+    ui.set_tab(2);
+    advance(450);
+    if want("08a") { shot(&window, &dir, "08a-budgets-entering"); }
+    advance(2000);
+    if want("08") { shot(&window, &dir, "08-budgets"); }
+
+    ui.set_tab(3);
+    advance(1800);
+    if want("09") { shot(&window, &dir, "09-categories"); }
+
+    ui.set_tab(0);
+    ui.set_settings_open(true);
+    advance(1500);
+    if want("10") { shot(&window, &dir, "10-settings"); }
+
+    // Theme switch: catch the cross-fade, then each accent.
+    app.invoke_set_accent(1);
+    advance(300);
+    if want("11a") { shot(&window, &dir, "11a-theme-crossfade"); }
+    ui.set_settings_open(false);
+    advance(1500);
+    if want("11") { shot(&window, &dir, "11-home-ocean"); }
+    app.invoke_set_accent(2);
+    app.invoke_set_dark(true);
+    advance(1500);
+    if want("12") { shot(&window, &dir, "12-home-plum-dark"); }
+    ui.set_tab(2);
+    advance(2400);
+    if want("13") { shot(&window, &dir, "13-budgets-plum-dark"); }
+    app.invoke_set_accent(3);
+    app.invoke_set_dark(false);
+    ui.set_tab(0);
+    ui.invoke_open_add(0, 2);
+    draft.set_digits("1200".into());
+    advance(1800);
+    if want("14") { shot(&window, &dir, "14-add-ember"); }
+    ui.set_add_open(false);
+    app.invoke_set_accent(4);
+    ui.set_create_open(true);
+    advance(1800);
+    if want("15") { shot(&window, &dir, "15-create-graphite"); }
+
+    let _ = std::fs::remove_dir_all(&data);
+}

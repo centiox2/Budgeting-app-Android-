@@ -1,0 +1,60 @@
+[package]
+name = "pesa"
+version = "0.1.0"
+edition = "2021"
+description = "Quick add — a fast, calm budgeting app built with Rust and Slint"
+license = "MIT"
+
+[lib]
+crate-type = ["lib", "cdylib"]
+
+[[bin]]
+name = "pesa"
+path = "src/main.rs"
+
+[dependencies]
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
+
+# Desktop preview: winit window, plus the software renderer for the screenshot tool.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-default", "renderer-femtovg", "renderer-software"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-android-activity-06", "renderer-femtovg"] }
+
+[build-dependencies]
+slint-build = "1.19"
+
+[package.metadata.android]
+package = "app.quickadd.pesa"
+apk_name = "QuickAdd"
+resources = "res"
+build_targets = ["aarch64-linux-android"]
+
+[package.metadata.android.sdk]
+min_sdk_version = 26
+target_sdk_version = 34
+
+[package.metadata.android.application]
+label = "Quick add"
+icon = "@mipmap/ic_launcher"
+round_icon = "@mipmap/ic_launcher_round"
+# Draw behind the status and navigation bars; the UI pads by safe-area-insets.
+theme = "@android:style/Theme.Material.NoActionBar.TranslucentDecor"
+
+[package.metadata.android.application.activity]
+config_changes = "orientation|screenSize|keyboardHidden|screenLayout|uiMode"
+orientation = "portrait"
+window_soft_input_mode = "adjustResize"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+
+[target.'cfg(not(target_os = "android"))'.dev-dependencies]
+png = "0.17"

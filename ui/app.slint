@@ -1,0 +1,443 @@
+import { Theme, Palettes, Accent, Type } from "theme.slint";
+import { Icon } from "icons.slint";
+import { App, SavedInfo } from "state.slint";
+import { Draft } from "sheet.slint";
+import { Tx, ActivityRow, Cat, QuickLog, Pressable, Stage } from "components.slint";
+import { HomeScreen } from "screens/home.slint";
+import { ActivityScreen } from "screens/activity.slint";
+import { BudgetsScreen } from "screens/budgets.slint";
+import { CategoriesScreen } from "screens/categories.slint";
+import { AddSheet, DetailsPage } from "screens/add.slint";
+import { SavedScreen } from "screens/saved.slint";
+import { SettingsSheet, CreateCategorySheet, EditBudgetSheet, TxSheet } from "screens/extras.slint";
+
+import "fonts/PlusJakartaSans-Regular.ttf";
+import "fonts/PlusJakartaSans-Medium.ttf";
+import "fonts/PlusJakartaSans-SemiBold.ttf";
+import "fonts/PlusJakartaSans-Bold.ttf";
+
+export { App, Theme, Draft, Tx, ActivityRow, Cat, QuickLog, SavedInfo }
+
+// Cross-fades every theme token when the accent or light/dark mode changes.
+component ThemeAnimator {
+    in property <bool> ready;
+    property <Accent> a: Palettes.accents[clamp(Theme.accent, 0, Palettes.accents.length - 1)];
+    property <bool> d: Theme.dark;
+    property <duration> t: Theme.ms(ready ? 650ms : 0ms);
+
+    property <color> night: a.night;
+    property <color> deep: a.deep;
+    property <color> primary: d && Theme.accent == 4 ? #9AA3AF : a.primary;
+    property <color> vivid: a.vivid;
+    property <color> mint: a.mint;
+    property <color> shade: a.shade;
+    property <color> savings: a.savings;
+    property <color> positive: a.positive;
+    // Neutrals carry a whisper of the accent's ink so each theme feels whole.
+    property <color> surface: d ? #0B0D0C.mix(a.night, 0.7) : #FFFFFF;
+    property <color> surface-alt: d ? #070908.mix(a.night, 0.75) : #FFFFFF.mix(a.deep, 0.97);
+    property <color> text: d ? #F2F5F3 : a.deep;
+    property <color> text-2: d ? #A6B2AC.mix(a.mint, 0.85) : a.deep.mix(#8A9590, 0.42);
+    property <color> border: d ? #FFFFFF1F : #FFFFFF.mix(a.deep, 0.865);
+    property <color> divider: d ? #FFFFFF14 : #FFFFFF.mix(a.deep, 0.935);
+    property <color> key: d ? #FFFFFF12 : #FFFFFF.mix(a.deep, 0.955);
+    property <color> track: d ? #FFFFFF14 : #FFFFFF.mix(a.deep, 0.93);
+
+    animate night, deep, primary, vivid, mint, shade, savings, positive,
+        surface, surface-alt, text, text-2, border, divider, key, track {
+        duration: t;
+        easing: ease-in-out;
+    }
+
+    function sync() {
+        Theme.night = night; Theme.deep = deep; Theme.primary = primary; Theme.vivid = vivid;
+        Theme.mint = mint; Theme.shade = shade; Theme.savings = savings; Theme.positive = positive;
+        Theme.surface = surface; Theme.surface-alt = surface-alt; Theme.text = text; Theme.text-2 = text-2;
+        Theme.border = border; Theme.divider = divider; Theme.key = key; Theme.track = track;
+    }
+    init => { sync(); }
+    changed night => { Theme.night = night; }
+    changed deep => { Theme.deep = deep; }
+    changed primary => { Theme.primary = primary; }
+    changed vivid => { Theme.vivid = vivid; }
+    changed mint => { Theme.mint = mint; }
+    changed shade => { Theme.shade = shade; }
+    changed savings => { Theme.savings = savings; }
+    changed positive => { Theme.positive = positive; }
+    changed surface => { Theme.surface = surface; }
+    changed surface-alt => { Theme.surface-alt = surface-alt; }
+    changed text => { Theme.text = text; }
+    changed text-2 => { Theme.text-2 = text-2; }
+    changed border => { Theme.border = border; }
+    changed divider => { Theme.divider = divider; }
+    changed key => { Theme.key = key; }
+    changed track => { Theme.track = track; }
+}
+
+component TabItem inherits TouchArea {
+    horizontal-stretch: 1;
+    preferred-width: 60px;
+    in property <string> icon;
+    in property <string> text;
+    in property <bool> active;
+    accessible-role: tab;
+    accessible-label: text;
+    accessible-checked: active;
+    VerticalLayout {
+        alignment: center;
+        spacing: 4px;
+        HorizontalLayout {
+            alignment: center;
+            Icon {
+                name: root.icon;
+                size: 22px;
+                weight: root.active ? 2.1px : 1.8px;
+                color: root.active ? Theme.accent-text : Theme.text-2;
+                transform-scale-x: root.active ? 108% : 100%;
+                transform-scale-y: root.active ? 108% : 100%;
+                animate transform-scale-x, transform-scale-y { duration: Theme.ms(460ms); easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
+                animate stroke { duration: Theme.ms(200ms); }
+            }
+        }
+        Text {
+            text: root.text;
+            font-size: Type.micro;
+            font-weight: root.active ? 700 : 500;
+            horizontal-alignment: center;
+            color: root.active ? Theme.accent-text : Theme.text-2;
+            animate color { duration: Theme.ms(200ms); }
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    // Phone-sized frame on desktop; full screen on Android.
+    preferred-width: 390px;
+    preferred-height: 844px;
+    min-width: 320px;
+    min-height: 560px;
+    title: "Quick add";
+    forward-focus: keys;
+    default-font-family: "Plus Jakarta Sans";
+    background: Theme.surface;
+
+    // Screenshot tooling and Android set these.
+    in property <length> extra-top-inset: 0px;
+    in-out property <int> tab: 0;
+    in-out property <bool> ready: false;
+
+    property <length> top-inset: max(self.safe-area-insets.top, extra-top-inset);
+    property <length> bottom-inset: self.safe-area-insets.bottom;
+    // Height of the on-screen keyboard, so sheets with text fields can rise above it.
+    property <length> keyboard: self.virtual-keyboard-size.height > 0 ? max(0px, self.height - self.virtual-keyboard-position.y) : 0px;
+    property <length> tabbar-h: 74px + bottom-inset;
+
+    // Overlay state
+    in-out property <bool> add-open;
+    in-out property <bool> details-open;
+    in-out property <bool> saved-open;
+    in-out property <int> picker-mode: 0;    // 0 closed, 1 expense, 2 income, 3 budget
+    in-out property <bool> settings-open;
+    in-out property <bool> create-open;
+    in-out property <bool> budget-open;
+    in-out property <bool> tx-open;
+    property <string> toast-text;
+    property <bool> toast-on;
+
+    public function open-add(kind: int, cat: int) {
+        Draft.reset(kind, cat >= 0 ? cat
+            : kind == 1 ? (App.pinned-income.length > 0 ? App.pinned-income[0].id : -1)
+            : (App.pinned-expense.length > 0 ? App.pinned-expense[0].id : -1));
+        add-open = true;
+    }
+    public function toast(msg: string) {
+        toast-text = msg;
+        toast-on = true;
+        toast-timer.running = false;
+        toast-timer.running = true;
+    }
+    // Android back / Escape: close the top-most layer.
+    function back() -> bool {
+        if (tx-open) { tx-open = false; return true; }
+        if (budget-open) { budget-open = false; return true; }
+        if (create-open) { create-open = false; return true; }
+        if (settings-open) { settings-open = false; return true; }
+        if (saved-open) { saved-open = false; return true; }
+        if (details-open) { details-open = false; return true; }
+        if (picker-mode != 0) { picker-mode = 0; return true; }
+        if (add-open) { add-open = false; return true; }
+        if (tab != 0) { tab = 0; return true; }
+        return false;
+    }
+
+    animator := ThemeAnimator { ready: root.ready; }
+
+    start := Timer {
+        interval: 60ms;
+        running: !root.ready;
+        triggered => { root.ready = true; }
+    }
+    toast-timer := Timer {
+        interval: 2200ms;
+        running: false;
+        triggered => {
+            root.toast-on = false;
+            self.running = false;
+        }
+    }
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Back || e.text == Key.Escape) {
+                return root.back() ? accept : reject;
+            }
+            reject
+        }
+
+        // ── Tabs (kept alive; cross-fade with a slight rise)
+        for i in 4: Rectangle {
+            property <bool> on: root.tab == i;
+            stage := Stage { on: parent.on && root.ready; }
+            property <float> f: on ? 1 : 0;
+            animate f { duration: Theme.ms(on ? 360ms : 160ms); easing: cubic-bezier(0.22, 1, 0.36, 1); }
+            opacity: f;
+            visible: f > 0.01;
+            y: (1 - f) * (on ? 16px : -6px);
+            if i == 0: HomeScreen {
+                shown: stage.live;
+                top-inset: root.top-inset;
+                bottom-space: root.tabbar-h + 12px;
+                open-settings => { root.settings-open = true; }
+                see-all => { root.tab = 1; }
+                quick-logged => { root.saved-open = true; }
+                open-budgets => { root.tab = 2; }
+                open-tx(t) => { txs.show(t); root.tx-open = true; }
+            }
+            if i == 1: ActivityScreen {
+                shown: stage.live;
+                top-inset: root.top-inset;
+                bottom-space: root.tabbar-h;
+                open-tx(t) => { txs.show(t); root.tx-open = true; }
+            }
+            if i == 2: BudgetsScreen {
+                shown: stage.live;
+                top-inset: root.top-inset;
+                bottom-space: root.tabbar-h + 16px;
+                edit-budget(id) => {
+                    eb.load(id, App.budget-of(id));
+                    root.budget-open = true;
+                }
+                add-budget => { root.picker-mode = 3; }
+            }
+            if i == 3: CategoriesScreen {
+                shown: stage.live;
+                mode: 0;
+                top-inset: root.top-inset;
+                bottom-space: root.tabbar-h + 16px;
+                picked(c) => { root.open-add(c.group == 3 ? 1 : 0, c.id); }
+                create => {
+                    cc.reset(0);
+                    root.create-open = true;
+                }
+            }
+        }
+
+        // ── Tab bar
+        Rectangle {
+            y: parent.height - self.height;
+            height: root.tabbar-h;
+            background: Theme.surface;
+            Rectangle { height: 1px; y: 0; background: Theme.divider; }
+            property <length> slot: self.width / 5;
+            // Sliding pill behind the active icon
+            Rectangle {
+                property <int> pos: root.tab >= 2 ? root.tab + 1 : root.tab;
+                x: parent.slot * self.pos + (parent.slot - self.width) / 2;
+                y: 10px;
+                width: 56px;
+                height: 32px;
+                border-radius: 16px;
+                background: Theme.tint-100;
+                animate x { duration: Theme.ms(480ms); easing: cubic-bezier(0.34, 1.3, 0.64, 1); }
+            }
+            HorizontalLayout {
+                height: 74px;
+                y: 0;
+                padding-top: 4px;
+                TabItem { icon: "home"; text: "Home"; active: root.tab == 0; clicked => { root.tab = 0; } }
+                TabItem { icon: "activity"; text: "Activity"; active: root.tab == 1; clicked => { root.tab = 1; } }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    preferred-width: 60px;
+                    // Centre add button, raised.
+                    add := Pressable {
+                        y: -14px;
+                        width: 58px;
+                        height: 58px;
+                        border-radius: 29px;
+                        press-scale: 90%;
+                        background: self.pressed ? Theme.primary.darker(0.15) : Theme.primary;
+                        drop-shadow-color: Theme.primary.transparentize(0.62);
+                        drop-shadow-blur: 20px;
+                        drop-shadow-offset-y: 8px;
+                        accessible-role: button;
+                        accessible-label: "Add expense";
+                        clicked => { root.open-add(0, -1); }
+                        Icon {
+                            name: "plus";
+                            size: 26px;
+                            weight: 2.4px;
+                            color: Theme.on-primary;
+                            transform-rotation: root.add-open ? 45deg : 0deg;
+                            animate transform-rotation { duration: Theme.ms(420ms); easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
+                        }
+                    }
+                }
+                TabItem { icon: "budgets"; text: "Budgets"; active: root.tab == 2; clicked => { root.tab = 2; } }
+                TabItem { icon: "categories"; text: "Categories"; active: root.tab == 3; clicked => { root.tab = 3; } }
+            }
+        }
+
+        // ── Add expense / income
+        AddSheet {
+            open: root.add-open;
+            top-inset: root.top-inset;
+            bottom-inset: root.bottom-inset;
+            close => { root.add-open = false; }
+            details => { root.details-open = true; }
+            more => { root.picker-mode = Draft.kind == 1 ? 2 : 1; }
+            saved => {
+                root.saved-open = true;
+                root.add-open = false;
+                root.details-open = false;
+            }
+        }
+
+        DetailsPage {
+            keyboard: root.keyboard;
+            open: root.details-open;
+            top-inset: root.top-inset;
+            bottom-inset: root.bottom-inset;
+            done => { root.details-open = false; }
+        }
+
+        // ── Category picker (slides in from the right)
+        picker := Rectangle {
+            property <bool> on: root.picker-mode != 0;
+            pstage := Stage { on: picker.on; }
+            property <int> last-mode: 1;
+            changed on => { if (self.on) { self.last-mode = root.picker-mode; } }
+            x: on ? 0 : root.width;
+            visible: on || self.x < root.width - 1px;
+            animate x { duration: Theme.ms(440ms); easing: cubic-bezier(0.32, 0.72, 0, 1); }
+            TouchArea { }
+            CategoriesScreen {
+                shown: pstage.live;
+                mode: root.picker-mode != 0 ? root.picker-mode : picker.last-mode;
+                selected: root.picker-mode == 3 ? -1 : Draft.category;
+                top-inset: root.top-inset;
+                bottom-space: root.bottom-inset + 24px;
+                back => { root.picker-mode = 0; }
+                picked(c) => {
+                    if (root.picker-mode == 3) {
+                        eb.load(c.id, c.budget);
+                        root.budget-open = true;
+                    } else {
+                        Draft.category = c.id;
+                    }
+                    root.picker-mode = 0;
+                }
+                create => {
+                    cc.reset(root.picker-mode == 2 ? 3 : 0);
+                    root.create-open = true;
+                }
+            }
+        }
+
+        SavedScreen {
+            open: root.saved-open;
+            top-inset: root.top-inset;
+            bottom-inset: root.bottom-inset;
+            add-another => {
+                root.saved-open = false;
+                root.open-add(Draft.kind, Draft.category);
+            }
+            undo => {
+                App.undo-last();
+                root.saved-open = false;
+                root.toast("Undone. Nothing was saved.");
+            }
+            done => { root.saved-open = false; }
+        }
+
+        SettingsSheet {
+            lift: root.keyboard;
+            open: root.settings-open;
+            bottom-inset: root.bottom-inset;
+            dismiss => { root.settings-open = false; }
+            toast(m) => { root.toast(m); }
+        }
+
+        cc := CreateCategorySheet {
+            lift: root.keyboard;
+            open: root.create-open;
+            bottom-inset: root.bottom-inset;
+            dismiss => { root.create-open = false; }
+            created(id) => {
+                if (id >= 0) {
+                    root.create-open = false;
+                    root.toast("Category created");
+                    if (root.picker-mode == 1 || root.picker-mode == 2) {
+                        Draft.category = id;
+                        root.picker-mode = 0;
+                    }
+                }
+            }
+        }
+
+        eb := EditBudgetSheet {
+            lift: root.keyboard;
+            open: root.budget-open;
+            bottom-inset: root.bottom-inset;
+            dismiss => { root.budget-open = false; }
+            finished => {
+                root.budget-open = false;
+                root.toast("Budget updated");
+            }
+        }
+
+        txs := TxSheet {
+            lift: root.keyboard;
+            open: root.tx-open;
+            bottom-inset: root.bottom-inset;
+            dismiss => { root.tx-open = false; }
+            deleted => {
+                root.tx-open = false;
+                root.toast("Deleted");
+            }
+        }
+
+        // ── Toast
+        Rectangle {
+            property <float> s: root.toast-on ? 1 : 0;
+            animate s { duration: Theme.ms(420ms); easing: cubic-bezier(0.34, 1.4, 0.64, 1); }
+            visible: self.s > 0.01;
+            opacity: min(1, self.s);
+            width: toast-label.preferred-width + 40px;
+            height: 44px;
+            x: (parent.width - self.width) / 2;
+            y: parent.height - root.tabbar-h - 20px - self.height + (1 - self.s) * 24px;
+            border-radius: 22px;
+            background: Theme.strong;
+            drop-shadow-color: #00000033;
+            drop-shadow-blur: 16px;
+            drop-shadow-offset-y: 6px;
+            toast-label := Text {
+                text: root.toast-text;
+                font-size: Type.body-s;
+                font-weight: 600;
+                color: Theme.on-strong;
+            }
+        }
+    }
+}

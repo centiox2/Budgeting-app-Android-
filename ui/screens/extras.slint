@@ -1,0 +1,351 @@
+import { Theme, Type, Fmt, Palettes } from "../theme.slint";
+import { App } from "../state.slint";
+import { Icon, Icons } from "../icons.slint";
+import { BottomSheet } from "../sheet.slint";
+import { Button, Segmented, Switch, Field, Pressable, Keypad, IconTile, Tx, Groups } from "../components.slint";
+
+component SheetTitle inherits Text {
+    font-size: Type.title-s;
+    font-weight: 700;
+    color: Theme.text;
+}
+
+component Row inherits HorizontalLayout {
+    in property <string> icon;
+    in property <string> text;
+    in property <string> detail;
+    height: 56px;
+    spacing: 14px;
+    Rectangle {
+        y: (parent.height - self.height) / 2;
+        width: 36px;
+        height: 36px;
+        border-radius: 11px;
+        background: Theme.tint-50;
+        Icon { name: root.icon; size: 18px; color: Theme.accent-text; }
+    }
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 1;
+        Text { text: root.text; font-size: Type.body; font-weight: 600; color: Theme.text; }
+        if root.detail != "": Text { text: root.detail; font-size: Type.caption; color: Theme.text-2; }
+    }
+    @children
+}
+
+// Profile, theme and motion settings.
+export component SettingsSheet inherits BottomSheet {
+    callback toast(string);
+    property <bool> confirm-reset;
+    property <string> name-edit: App.name;
+
+    VerticalLayout {
+        spacing: 16px;
+        HorizontalLayout {
+            spacing: 14px;
+            Rectangle {
+                width: 52px;
+                height: 52px;
+                border-radius: 26px;
+                background: @linear-gradient(135deg, Theme.vivid 0%, Theme.shade 100%);
+                Text { text: App.initial; font-size: 20px; font-weight: 700; color: #FFFFFF; }
+            }
+            VerticalLayout {
+                alignment: center;
+                SheetTitle { text: "Hi, " + App.name; }
+                Text { text: "Make Quick add yours"; font-size: Type.body-s; color: Theme.text-2; }
+            }
+        }
+
+        Field {
+            icon: "pencil";
+            placeholder: "Your name";
+            text <=> root.name-edit;
+            accepted => { App.set-name(root.name-edit); root.toast("Name updated"); }
+        }
+
+        Text { text: "Theme"; font-size: Type.body-s; font-weight: 600; color: Theme.text-2; }
+        HorizontalLayout {
+            spacing: 10px;
+            for a[i] in Palettes.accents: Pressable {
+                height: 86px;
+                border-radius: 18px;
+                press-scale: 94%;
+                background: Theme.accent == i ? Theme.tint-100 : Theme.surface;
+                border-width: Theme.accent == i ? 2px : 1px;
+                border-color: Theme.accent == i ? Theme.primary : Theme.border;
+                accessible-role: button;
+                accessible-label: a.name + " theme";
+                accessible-checked: Theme.accent == i;
+                animate background, border-color { duration: Theme.ms(250ms); }
+                clicked => { App.set-accent(i); }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 8px;
+                    HorizontalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 36px;
+                            height: 36px;
+                            border-radius: 18px;
+                            clip: true;
+                            background: a.night;
+                            Rectangle {
+                                x: 8px; y: -8px;
+                                width: 40px; height: 40px;
+                                background: @radial-gradient(circle, a.mint 0%, a.vivid.transparentize(0.3) 35%, a.vivid.transparentize(1) 70%);
+                            }
+                            Rectangle {
+                                x: -14px; y: 8px;
+                                width: 40px; height: 40px;
+                                background: @radial-gradient(circle, a.primary 0%, a.primary.transparentize(1) 70%);
+                            }
+                            if Theme.accent == i: Icon {
+                                name: "check";
+                                size: 18px;
+                                weight: 2.6px;
+                                color: #FFFFFF;
+                            }
+                        }
+                    }
+                    Text {
+                        text: a.name;
+                        font-size: Type.micro;
+                        font-weight: Theme.accent == i ? 700 : 500;
+                        horizontal-alignment: center;
+                        color: Theme.text;
+                    }
+                }
+            }
+        }
+
+        Text { text: "Appearance"; font-size: Type.body-s; font-weight: 600; color: Theme.text-2; }
+        Segmented {
+            items: ["Light", "Dark"];
+            selected: Theme.dark ? 1 : 0;
+            changed(i) => { App.set-dark(i == 1); }
+        }
+
+        Row {
+            icon: "sparkle";
+            text: "Reduce motion";
+            detail: "Stops the liquid header and transitions";
+            Switch {
+                y: (parent.height - self.height) / 2;
+                on: Theme.reduce-motion;
+                toggled(v) => { App.set-reduce-motion(v); }
+            }
+        }
+
+        Button {
+            text: root.confirm-reset ? "Tap again to reset all data" : "Reset to sample data";
+            variant: 3;
+            icon: "refresh";
+            clicked => {
+                if (root.confirm-reset) {
+                    App.reset-data();
+                    root.confirm-reset = false;
+                    root.toast("Data reset");
+                    root.dismiss();
+                } else {
+                    root.confirm-reset = true;
+                }
+            }
+        }
+    }
+}
+
+// Create a category: name, group, icon and optional monthly budget.
+export component CreateCategorySheet inherits BottomSheet {
+    in-out property <int> group: 0;
+    callback created(int);
+    property <string> cat-name;
+    property <string> icon: "tag";
+    property <string> budget-text;
+
+    public function reset(g: int) {
+        group = g;
+        cat-name = "";
+        icon = "tag";
+        budget-text = "";
+    }
+
+    VerticalLayout {
+        spacing: 14px;
+        SheetTitle { text: "Create a category"; }
+        Field {
+            placeholder: "Name, e.g. Gym";
+            text <=> root.cat-name;
+        }
+        Segmented {
+            items: ["Needs", "Wants", "Savings", "Income"];
+            selected: root.group;
+            changed(i) => { root.group = i; }
+        }
+        Text { text: "Icon"; font-size: Type.body-s; font-weight: 600; color: Theme.text-2; }
+        Rectangle {
+            property <length> cell: (self.width - 7 * 8px) / 8;
+            height: 2 * self.cell + 8px;
+            for k[i] in Icons.choices: Pressable {
+                x: mod(i, 8) * (parent.cell + 8px);
+                y: floor(i / 8) * (parent.cell + 8px);
+                width: parent.cell;
+                height: parent.cell;
+                border-radius: 12px;
+                background: root.icon == k ? Groups.bg(root.group) : Theme.tint-50;
+                border-width: root.icon == k ? 2px : 0;
+                border-color: Groups.fg(root.group);
+                press-scale: 90%;
+                accessible-role: button;
+                accessible-label: k;
+                clicked => { root.icon = k; }
+                Icon {
+                    name: k;
+                    size: 18px;
+                    color: root.icon == k ? Groups.fg(root.group) : Theme.text;
+                }
+            }
+        }
+        if root.group != 3: Field {
+            icon: "budgets";
+            placeholder: "Monthly budget (optional)";
+            text <=> root.budget-text;
+        }
+        Button {
+            text: root.cat-name == "" ? "Name your category" : "Create " + root.cat-name;
+            enabled: root.cat-name != "";
+            clicked => {
+                root.created(App.create-category(root.cat-name, root.group, root.icon, root.budget-text.is-float() ? root.budget-text.to-float() : 0));
+            }
+        }
+    }
+}
+
+// Set a monthly limit for one category.
+export component EditBudgetSheet inherits BottomSheet {
+    in-out property <int> category: -1;
+    in-out property <string> digits;
+    callback finished;
+
+    public function load(id: int, current: int) {
+        category = id;
+        digits = current > 0 ? "\{current}" : "";
+    }
+
+    property <int> amount: digits == "" ? 0 : digits.to-float();
+
+    VerticalLayout {
+        spacing: 14px;
+        HorizontalLayout {
+            spacing: 12px;
+            Rectangle {
+                width: 40px;
+                height: 40px;
+                border-radius: 12px;
+                background: Theme.tint-100;
+                Icon { name: App.category-icon(root.category); color: Theme.accent-text; }
+            }
+            VerticalLayout {
+                alignment: center;
+                SheetTitle { text: App.category-name(root.category); }
+                Text { text: "Monthly budget"; font-size: Type.body-s; color: Theme.text-2; }
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            height: 64px;
+            Text {
+                text: "KES";
+                font-size: 20px;
+                font-weight: 700;
+                color: Theme.text-2;
+                vertical-alignment: center;
+            }
+            Rectangle { width: 6px; }
+            Text {
+                text: Fmt.num(root.amount);
+                font-size: 46px;
+                font-weight: 700;
+                letter-spacing: -1.2px;
+                color: root.amount == 0 ? Theme.text-2 : Theme.text;
+                vertical-alignment: center;
+            }
+        }
+        Keypad {
+            key(k) => {
+                if (k == "del") {
+                    root.digits = root.digits.to-float() >= 10 ? "\{floor(root.digits.to-float() / 10)}" : "";
+                } else if (!(root.digits == "" && (k == "0" || k == "00")) && root.digits.character-count + k.character-count <= 7) {
+                    root.digits = root.digits + k;
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            Button {
+                text: "Remove";
+                variant: 3;
+                clicked => {
+                    App.set-budget(root.category, 0);
+                    root.finished();
+                }
+            }
+            Button {
+                text: "Save budget";
+                clicked => {
+                    App.set-budget(root.category, root.amount);
+                    root.finished();
+                }
+            }
+        }
+    }
+}
+
+// A single transaction: what it was, and a way to delete it.
+export component TxSheet inherits BottomSheet {
+    in-out property <Tx> tx;
+    callback deleted;
+    property <bool> confirm;
+
+    public function show(t: Tx) {
+        tx = t;
+        confirm = false;
+    }
+
+    VerticalLayout {
+        spacing: 18px;
+        HorizontalLayout {
+            spacing: 14px;
+            IconTile {
+                y: (parent.height - self.height) / 2;
+                icon: root.tx.icon;
+                group: root.tx.group;
+            }
+            VerticalLayout {
+                alignment: center;
+                SheetTitle { text: root.tx.title; }
+                Text { text: root.tx.subtitle; font-size: Type.body-s; color: Theme.text-2; }
+            }
+        }
+        Text {
+            text: (root.tx.income ? "+KES " : "KES ") + Fmt.num(root.tx.amount);
+            font-size: Type.display;
+            font-weight: 700;
+            letter-spacing: -1.2px;
+            color: root.tx.income ? Theme.income-text : Theme.text;
+        }
+        Button {
+            text: root.confirm ? "Tap again to delete" : "Delete";
+            icon: "trash";
+            variant: root.confirm ? 1 : 3;
+            clicked => {
+                if (root.confirm) {
+                    App.delete-tx(root.tx.id);
+                    root.deleted();
+                } else {
+                    root.confirm = true;
+                }
+            }
+        }
+    }
+}
