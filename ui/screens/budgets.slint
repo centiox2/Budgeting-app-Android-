@@ -104,6 +104,7 @@ export component BudgetsScreen inherits Rectangle {
                         }
                         HorizontalLayout {
                             alignment: start;
+                            spacing: 6px;
                             Text {
                                 text: Fmt.num(round(root.shown-spent));
                                 font-size: 22px;
@@ -111,7 +112,7 @@ export component BudgetsScreen inherits Rectangle {
                                 color: #FFFFFF;
                             }
                             Text {
-                                text: " of " + Fmt.num(App.budget-total);
+                                text: "of " + Fmt.num(App.budget-total);
                                 font-size: 22px;
                                 font-weight: 700;
                                 color: #FFFFFF;
@@ -161,6 +162,7 @@ export component BudgetsScreen inherits Rectangle {
                             horizontal-stretch: 1;
                         }
                         HorizontalLayout {
+                            spacing: 4px;
                             Text {
                                 text: Fmt.num(b.spent);
                                 font-size: Type.body-s;
@@ -168,7 +170,7 @@ export component BudgetsScreen inherits Rectangle {
                                 color: b.spent > b.budget ? Theme.warning-text : Theme.text;
                             }
                             Text {
-                                text: " / " + Fmt.num(b.budget);
+                                text: "/ " + Fmt.num(b.budget);
                                 font-size: Type.body-s;
                                 color: Theme.text-2;
                             }

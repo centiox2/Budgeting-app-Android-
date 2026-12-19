@@ -74,11 +74,73 @@ pub struct Settings {
     pub accent: i32,
     pub dark: bool,
     pub reduce_motion: bool,
+    /// The SMS permission prompt has been shown once already.
+    #[serde(default)]
+    pub sms_asked: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Source {
+    Sms,
+    Manual,
+    Sample,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Balance {
+    pub cents: i64,
+    /// When this figure was true: the SMS time, or when it was typed.
+    pub at: i64,
+    pub source: Source,
+}
+
+/// What's actually in the user's accounts (as opposed to budgets).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Wallet {
+    pub mpesa: Option<Balance>,
+    pub mshwari: Option<Balance>,
+}
+
+impl Wallet {
+    /// Takes SMS balances that are newer than what we have (sample figures
+    /// always give way). Returns true if anything changed.
+    pub fn merge_sms(&mut self, found: &crate::sms::Balances) -> bool {
+        let mut changed = false;
+        for (slot, f) in [(&mut self.mpesa, found.mpesa), (&mut self.mshwari, found.mshwari)] {
+            if let Some(f) = f {
+                let newer = match slot {
+                    None => true,
+                    Some(b) => b.source == Source::Sample || f.at >= b.at,
+                };
+                let next = Some(Balance { cents: f.cents, at: f.at, source: Source::Sms });
+                if newer && *slot != next {
+                    *slot = next;
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+
+    pub fn set(&mut self, account: crate::sms::Account, cents: i64, at: i64) {
+        let b = Some(Balance { cents, at, source: Source::Manual });
+        match account {
+            crate::sms::Account::Mpesa => self.mpesa = b,
+            crate::sms::Account::Mshwari => self.mshwari = b,
+        }
+    }
+
+    pub fn total_cents(&self) -> Option<i64> {
+        match (self.mpesa, self.mshwari) {
+            (None, None) => None,
+            (a, b) => Some(a.map_or(0, |x| x.cents) + b.map_or(0, |x| x.cents)),
+        }
+    }
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { name: "Kamau".into(), accent: 0, dark: false, reduce_motion: false }
+        Settings { name: "Kamau".into(), accent: 0, dark: false, reduce_motion: false, sms_asked: false }
     }
 }
 
@@ -88,6 +150,8 @@ pub struct Store {
     pub transactions: Vec<Transaction>,
     #[serde(default)]
     pub settings: Settings,
+    #[serde(default)]
+    pub wallet: Wallet,
     pub next_id: u64,
     #[serde(skip)]
     pub path: Option<PathBuf>,
@@ -236,7 +300,10 @@ impl Store {
         ];
         transactions.sort_by_key(|t| t.at);
         let next_id = id + 1;
-        Store { categories, transactions, settings: Settings::default(), next_id, path: None }
+        // Placeholder balances until the first SMS sync (or the user types them).
+        let sample = |cents| Some(Balance { cents, at: ts(today, 13, 42), source: Source::Sample });
+        let wallet = Wallet { mpesa: sample(907_950), mshwari: sample(550_000) };
+        Store { categories, transactions, settings: Settings::default(), wallet, next_id, path: None }
     }
 
     pub fn category(&self, id: u32) -> Option<&Category> {
@@ -309,6 +376,16 @@ impl Store {
         let budget = self.total_budget();
         let plan = if budget > 0 { budget } else { received };
         plan - spent
+    }
+
+    /// What can be spent today without breaking the budget or overdrawing
+    /// the accounts.
+    pub fn safe_today(&self, today: NaiveDate) -> i64 {
+        let mut left = self.left_to_spend(today);
+        if let Some(c) = self.wallet.total_cents() {
+            left = left.min(c / 100);
+        }
+        (left / Self::days_left(today).max(1)).max(0)
     }
 
     pub fn days_left(today: NaiveDate) -> i64 {
@@ -391,6 +468,27 @@ mod tests {
         for t in &s.transactions {
             assert!(s.category(t.category).is_some(), "{} has no category", t.title);
         }
+    }
+
+    #[test]
+    fn wallet_merge() {
+        use crate::sms::{Balances, Found};
+        let mut w = Store::seed().wallet;
+        assert_eq!(w.total_cents(), Some(1_457_950));
+        // Sample figures give way to any SMS, however old.
+        let b = Balances { mpesa: Some(Found { cents: 100, at: 1 }), mshwari: None, scanned: 1 };
+        assert!(w.merge_sms(&b));
+        assert_eq!(w.mpesa.unwrap().source, Source::Sms);
+        // A newer manual entry is kept over an older SMS…
+        w.set(crate::sms::Account::Mpesa, 5_000, 50);
+        assert!(!w.merge_sms(&b));
+        assert_eq!(w.mpesa.unwrap().cents, 5_000);
+        // …until a newer SMS arrives.
+        let newer = Balances { mpesa: Some(Found { cents: 7_000, at: 60 }), mshwari: None, scanned: 1 };
+        assert!(w.merge_sms(&newer));
+        assert_eq!(w.mpesa.unwrap().cents, 7_000);
+        // The same SMS again changes nothing.
+        assert!(!w.merge_sms(&newer));
     }
 
     #[test]

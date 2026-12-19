@@ -26,8 +26,17 @@ impl Platform for Headless {
     }
 }
 
-const W: u32 = 390;
-const H: u32 = 844;
+// Phone size in dp and system-bar insets; override with SHOT_W, SHOT_H,
+// SHOT_TOP and SHOT_BOTTOM to check other devices.
+fn env_or(name: &str, default: f32) -> f32 {
+    std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+}
+thread_local! {
+    static W: f32 = env_or("SHOT_W", 390.0);
+    static H: f32 = env_or("SHOT_H", 844.0);
+}
+fn w() -> f32 { W.with(|w| *w) }
+fn h() -> f32 { H.with(|h| *h) }
 const SCALE: f32 = 2.0;
 
 thread_local! { static FRAME: std::cell::RefCell<Option<(Rc<MinimalSoftwareWindow>, Vec<PremultipliedRgbaColor>)>> = const { std::cell::RefCell::new(None) }; }
@@ -41,9 +50,9 @@ fn advance(ms: u64) {
         CLOCK.with(|c| c.set(c.get() + Duration::from_millis(step)));
         slint::platform::update_timers_and_animations();
         FRAME.with(|f| {
-            if let Some((w, buf)) = f.borrow_mut().as_mut() {
-                let pw = (W as f32 * SCALE) as usize;
-                w.draw_if_needed(|r| {
+            if let Some((win, buf)) = f.borrow_mut().as_mut() {
+                let pw = (w() * SCALE) as usize;
+                win.draw_if_needed(|r| {
                     r.render(buf, pw);
                 });
             }
@@ -53,7 +62,7 @@ fn advance(ms: u64) {
 }
 
 fn shot(window: &MinimalSoftwareWindow, dir: &str, name: &str) {
-    let (pw, ph) = ((W as f32 * SCALE) as usize, (H as f32 * SCALE) as usize);
+    let (pw, ph) = ((w() * SCALE) as usize, (h() * SCALE) as usize);
     let mut buf = vec![PremultipliedRgbaColor::default(); pw * ph];
     window.request_redraw();
     window.draw_if_needed(|r| {
@@ -82,13 +91,14 @@ fn main() {
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     slint::platform::set_platform(Box::new(Headless { window: window.clone() })).unwrap();
     window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: SCALE });
-    window.set_size(PhysicalSize::new((W as f32 * SCALE) as u32, (H as f32 * SCALE) as u32));
+    window.set_size(PhysicalSize::new((w() * SCALE) as u32, (h() * SCALE) as u32));
 
     FRAME.with(|f| {
-        *f.borrow_mut() = Some((window.clone(), vec![PremultipliedRgbaColor::default(); (W as f32 * SCALE * H as f32 * SCALE) as usize]))
+        *f.borrow_mut() = Some((window.clone(), vec![PremultipliedRgbaColor::default(); (w() * SCALE * h() * SCALE) as usize]))
     });
-    let ui: AppWindow = pesa::app::build(Some(data.clone())).unwrap();
-    ui.set_extra_top_inset(24.0);
+    let ui: AppWindow = pesa::app::build(Some(data.clone()), None).unwrap();
+    ui.set_extra_top_inset(env_or("SHOT_TOP", 24.0));
+    ui.set_extra_bottom_inset(env_or("SHOT_BOTTOM", 0.0));
     ui.show().unwrap();
     let app = ui.global::<App>();
     let draft = ui.global::<Draft>();
@@ -97,6 +107,12 @@ fn main() {
 
     advance(3000);
     if want("01") { shot(&window, &dir, "01-home"); }
+
+    ui.set_balance_open(true);
+    advance(1200);
+    if want("16") { shot(&window, &dir, "16-balances"); }
+    ui.set_balance_open(false);
+    advance(800);
 
     // Mid-animation sanity frames
     ui.set_add_open(true);

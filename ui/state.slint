@@ -30,6 +30,20 @@ export global App {
     in property <int> safe-today: 0;
     in property <int> days-left: 0;
 
+    // Money actually in the accounts, read from M-PESA SMS (or typed in).
+    in property <int> total-balance: 0;
+    in property <int> mpesa-balance: 0;
+    in property <int> mshwari-balance: 0;
+    in property <bool> has-mpesa;
+    in property <bool> has-mshwari;
+    in property <bool> balance-known;
+    in property <string> balance-note;
+    in property <string> mpesa-note;
+    in property <string> mshwari-note;
+    in property <string> sms-hint;
+    // 0 idle · 1 syncing · 2 no SMS permission · 3 not available (desktop) · 4 failed
+    in property <int> sms-state: 0;
+
     // Home
     in property <[QuickLog]> quick-logs;
     in property <[Tx]> today;
@@ -81,4 +95,6 @@ export global App {
     callback set-reduce-motion(bool);
     callback set-name(string);
     callback reset-data();
+    callback sync-sms();
+    callback set-balance(int /* 0 M-PESA · 1 M-Shwari */, int /* shillings */);
 }

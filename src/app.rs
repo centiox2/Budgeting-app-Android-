@@ -1,6 +1,8 @@
 //! Glue between the data layer ([`crate::model`]) and the Slint UI.
 
 use crate::model::{self, Group, Kind, Store, Transaction};
+use crate::sms;
+use std::sync::Arc;
 use crate::{ActivityRow, App, AppWindow, Cat, QuickLog, SavedInfo, Theme, Tx};
 use chrono::{Datelike, Duration, NaiveDate, Timelike};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
@@ -14,6 +16,9 @@ struct State {
     activity_query: String,
     category_query: String,
     last_saved: Option<u64>,
+    syncing: bool,
+    /// Messages scanned in the last successful sync.
+    sms_found: Option<usize>,
 }
 
 type Shared = Rc<RefCell<State>>;
@@ -31,8 +36,107 @@ fn today() -> NaiveDate {
 }
 
 fn safe_today(store: &Store, d: NaiveDate) -> i64 {
-    let left = store.left_to_spend(d);
-    (left / Store::days_left(d).max(1)).max(0)
+    store.safe_today(d)
+}
+
+/// Reads balances from SMS on a worker thread. `ask` allows the permission prompt.
+pub type SmsReader = Arc<dyn Fn(bool) -> sms::Outcome + Send + Sync>;
+
+thread_local! {
+    static CTX: RefCell<Option<(Shared, slint::Weak<AppWindow>, Option<SmsReader>)>> = const { RefCell::new(None) };
+}
+
+/// Starts an SMS balance sync (no-op if one is running or there's no reader).
+pub fn sync_sms(ask: bool) {
+    let Some((st, weak, reader)) = CTX.with(|c| c.borrow().clone()) else { return };
+    let Some(ui) = weak.upgrade() else { return };
+    let app = ui.global::<App>();
+    let Some(reader) = reader else {
+        app.set_sms_state(3);
+        return;
+    };
+    if st.borrow().syncing {
+        return;
+    }
+    st.borrow_mut().syncing = true;
+    if ask {
+        let mut s = st.borrow_mut();
+        s.store.settings.sms_asked = true;
+        s.store.save();
+    }
+    app.set_sms_state(1);
+    std::thread::spawn(move || {
+        let outcome = reader(ask);
+        let _ = slint::invoke_from_event_loop(move || apply_sms(outcome));
+    });
+}
+
+fn apply_sms(outcome: sms::Outcome) {
+    let Some((st, weak, _)) = CTX.with(|c| c.borrow().clone()) else { return };
+    let Some(ui) = weak.upgrade() else { return };
+    let mut s = st.borrow_mut();
+    s.syncing = false;
+    let state = match &outcome {
+        sms::Outcome::Read(found) => {
+            if s.store.wallet.merge_sms(found) {
+                s.store.save();
+            }
+            s.sms_found = Some(found.scanned);
+            0
+        }
+        sms::Outcome::NoPermission { .. } => 2,
+        sms::Outcome::Unsupported => 3,
+        sms::Outcome::Failed(e) => {
+            eprintln!("SMS sync failed: {e}");
+            4
+        }
+    };
+    ui.global::<App>().set_sms_state(state);
+    refresh(&ui, &s);
+}
+
+fn ago(at: i64, today: NaiveDate) -> String {
+    let t = model::date_of(at);
+    format!("{} {:02}:{:02}", model::day_label(t.date_naive(), today), t.hour(), t.minute())
+}
+
+fn balance_note(b: Option<model::Balance>, today: NaiveDate) -> String {
+    match b {
+        None => "Not found yet".into(),
+        Some(b) => match b.source {
+            model::Source::Sms => format!("From SMS · {}", ago(b.at, today)),
+            model::Source::Manual => format!("Entered by you · {}", ago(b.at, today)),
+            model::Source::Sample => "Sample figure".into(),
+        },
+    }
+}
+
+fn refresh_wallet(ui: &AppWindow, st: &State) {
+    let app = ui.global::<App>();
+    let w = &st.store.wallet;
+    let d = today();
+    let shillings = |b: Option<model::Balance>| b.map_or(0, |b| ((b.cents + 50) / 100) as i32);
+    app.set_mpesa_balance(shillings(w.mpesa));
+    app.set_mshwari_balance(shillings(w.mshwari));
+    app.set_has_mpesa(w.mpesa.is_some());
+    app.set_has_mshwari(w.mshwari.is_some());
+    app.set_balance_known(w.total_cents().is_some());
+    app.set_total_balance(w.total_cents().map_or(0, |c| ((c + 50) / 100) as i32));
+    app.set_mpesa_note(ss(balance_note(w.mpesa, d)));
+    app.set_mshwari_note(ss(balance_note(w.mshwari, d)));
+    // One line under the total: the freshest source.
+    let newest = [w.mpesa, w.mshwari].into_iter().flatten().max_by_key(|b| b.at);
+    let note = match newest {
+        None => "Tap to add your balances".to_string(),
+        Some(b) if b.source == model::Source::Sample => "Sample balances · tap to sync".to_string(),
+        Some(b) => balance_note(Some(b), d),
+    };
+    app.set_balance_note(ss(note));
+    if st.sms_found == Some(0) {
+        app.set_sms_hint(ss("No M-PESA messages found on this phone yet."));
+    } else {
+        app.set_sms_hint(ss(""));
+    }
 }
 
 fn to_tx(store: &Store, t: &Transaction, with_date: bool) -> Tx {
@@ -115,6 +219,7 @@ fn refresh(ui: &AppWindow, st: &State) {
     app.set_received_total(received as i32);
     app.set_spent_progress(if budget > 0 { spent as f32 / budget as f32 } else { 0.0 });
     app.set_safe_today(safe_today(s, d) as i32);
+    refresh_wallet(ui, st);
     app.set_days_left(Store::days_left(d) as i32);
 
     // Home
@@ -338,7 +443,7 @@ fn data_path(base: Option<PathBuf>) -> Option<PathBuf> {
 }
 
 /// Builds the window, loads data and wires every callback.
-pub fn build(data_dir: Option<PathBuf>) -> Result<AppWindow, slint::PlatformError> {
+pub fn build(data_dir: Option<PathBuf>, sms_reader: Option<SmsReader>) -> Result<AppWindow, slint::PlatformError> {
     let ui = AppWindow::new()?;
     let store = Store::load_or_seed(data_path(data_dir));
     let state: Shared = Rc::new(RefCell::new(State {
@@ -347,8 +452,17 @@ pub fn build(data_dir: Option<PathBuf>) -> Result<AppWindow, slint::PlatformErro
         activity_query: String::new(),
         category_query: String::new(),
         last_saved: None,
+        syncing: false,
+        sms_found: None,
     }));
+    let first_launch = !state.borrow().store.settings.sms_asked;
+    CTX.with(|c| *c.borrow_mut() = Some((state.clone(), ui.as_weak(), sms_reader.clone())));
     refresh(&ui, &state.borrow());
+    ui.global::<App>().set_sms_state(if sms_reader.is_some() { 0 } else { 3 });
+    // Read balances at launch; the very first time this shows the permission prompt.
+    if sms_reader.is_some() {
+        let _ = slint::invoke_from_event_loop(move || sync_sms(first_launch));
+    }
 
     let app = ui.global::<App>();
 
@@ -608,12 +722,31 @@ pub fn build(data_dir: Option<PathBuf>) -> Result<AppWindow, slint::PlatformErro
             let mut st = st.borrow_mut();
             let path = st.store.path.clone();
             let settings = st.store.settings.clone();
+            let wallet = st.store.wallet;
             let mut fresh = Store::seed();
             fresh.path = path;
             fresh.settings = settings;
+            // Real balances aren't sample data: keep them.
+            if [wallet.mpesa, wallet.mshwari].iter().flatten().any(|b| b.source != model::Source::Sample) {
+                fresh.wallet = wallet;
+            }
             fresh.save();
             st.store = fresh;
             st.last_saved = None;
+            refresh(&ui, &st);
+        }
+    });
+
+    app.on_sync_sms(|| sync_sms(true));
+    app.on_set_balance({
+        let st = state.clone();
+        let weak = ui.as_weak();
+        move |account, amount| {
+            let Some(ui) = weak.upgrade() else { return };
+            let mut st = st.borrow_mut();
+            let acc = if account == 1 { sms::Account::Mshwari } else { sms::Account::Mpesa };
+            st.store.wallet.set(acc, amount.max(0) as i64 * 100, model::now().timestamp());
+            st.store.save();
             refresh(&ui, &st);
         }
     });

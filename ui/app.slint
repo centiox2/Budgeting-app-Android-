@@ -9,7 +9,7 @@ import { BudgetsScreen } from "screens/budgets.slint";
 import { CategoriesScreen } from "screens/categories.slint";
 import { AddSheet, DetailsPage } from "screens/add.slint";
 import { SavedScreen } from "screens/saved.slint";
-import { SettingsSheet, CreateCategorySheet, EditBudgetSheet, TxSheet } from "screens/extras.slint";
+import { SettingsSheet, CreateCategorySheet, EditBudgetSheet, TxSheet, BalanceSheet } from "screens/extras.slint";
 
 import "fonts/PlusJakartaSans-Regular.ttf";
 import "fonts/PlusJakartaSans-Medium.ttf";
@@ -123,11 +123,12 @@ export component AppWindow inherits Window {
 
     // Screenshot tooling and Android set these.
     in property <length> extra-top-inset: 0px;
+    in property <length> extra-bottom-inset: 0px;
     in-out property <int> tab: 0;
     in-out property <bool> ready: false;
 
     property <length> top-inset: max(self.safe-area-insets.top, extra-top-inset);
-    property <length> bottom-inset: self.safe-area-insets.bottom;
+    property <length> bottom-inset: max(self.safe-area-insets.bottom, extra-bottom-inset);
     // Height of the on-screen keyboard, so sheets with text fields can rise above it.
     property <length> keyboard: self.virtual-keyboard-size.height > 0 ? max(0px, self.height - self.virtual-keyboard-position.y) : 0px;
     property <length> tabbar-h: 74px + bottom-inset;
@@ -141,6 +142,7 @@ export component AppWindow inherits Window {
     in-out property <bool> create-open;
     in-out property <bool> budget-open;
     in-out property <bool> tx-open;
+    in-out property <bool> balance-open;
     property <string> toast-text;
     property <bool> toast-on;
 
@@ -159,6 +161,7 @@ export component AppWindow inherits Window {
     // Android back / Escape: close the top-most layer.
     function back() -> bool {
         if (tx-open) { tx-open = false; return true; }
+        if (balance-open) { balance-open = false; return true; }
         if (budget-open) { budget-open = false; return true; }
         if (create-open) { create-open = false; return true; }
         if (settings-open) { settings-open = false; return true; }
@@ -210,6 +213,10 @@ export component AppWindow inherits Window {
                 open-settings => { root.settings-open = true; }
                 see-all => { root.tab = 1; }
                 quick-logged => { root.saved-open = true; }
+                open-balance => {
+                    bal.reset();
+                    root.balance-open = true;
+                }
                 open-budgets => { root.tab = 2; }
                 open-tx(t) => { txs.show(t); root.tx-open = true; }
             }
@@ -404,6 +411,14 @@ export component AppWindow inherits Window {
                 root.budget-open = false;
                 root.toast("Budget updated");
             }
+        }
+
+        bal := BalanceSheet {
+            lift: root.keyboard;
+            open: root.balance-open;
+            bottom-inset: root.bottom-inset;
+            dismiss => { root.balance-open = false; }
+            toast(m) => { root.toast(m); }
         }
 
         txs := TxSheet {

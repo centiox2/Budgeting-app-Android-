@@ -57,7 +57,12 @@ export component ActivityScreen inherits Rectangle {
             }
         }
 
-        HorizontalLayout {
+        // Scrolls sideways on narrow phones instead of clipping the last pill.
+        Flickable {
+            height: 40px;
+            content-width: pills.preferred-width;
+            interactive: pills.preferred-width > self.width;
+            pills := HorizontalLayout {
             spacing: 8px;
             alignment: start;
             for label[i] in ["All", "Spent", "Received", "M-Pesa"]: FilterPill {
@@ -67,6 +72,7 @@ export component ActivityScreen inherits Rectangle {
                     App.activity-filter = i;
                     App.set-filter(i);
                 }
+            }
             }
         }
 

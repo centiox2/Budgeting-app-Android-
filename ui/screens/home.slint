@@ -81,6 +81,54 @@ component QuickLogCard inherits Pressable {
     }
 }
 
+// Frosted pill showing one account's balance on the liquid header.
+component AccountPill inherits Rectangle {
+    in property <string> label;
+    in property <int> amount;
+    in property <bool> known;
+    in property <color> dot;
+    in property <int> index;
+    in property <bool> shown;
+    height: 32px;
+    width: row.preferred-width;
+    border-radius: 16px;
+    background: #FFFFFF1F;
+    border-width: 1px;
+    border-color: #FFFFFF1A;
+    property <float> appear: shown ? 1 : 0;
+    animate appear { duration: Theme.ms(shown ? 600ms : 0ms); delay: Theme.ms(shown ? 260ms + index * 90ms : 0ms); easing: cubic-bezier(0.22, 1, 0.36, 1); }
+    opacity: appear;
+    // Counts with the total.
+    property <float> value: shown ? amount : 0;
+    animate value { duration: Theme.ms(1200ms); easing: cubic-bezier(0.16, 1, 0.3, 1); }
+    row := HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 14px;
+        spacing: 7px;
+        Rectangle {
+            y: (parent.height - 7px) / 2;
+            width: 7px;
+            height: 7px;
+            border-radius: 3.5px;
+            background: root.dot;
+        }
+        Text {
+            text: root.label;
+            font-size: Type.caption;
+            font-weight: 500;
+            color: #FFFFFFC0;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.known ? Fmt.num(round(root.value)) : "—";
+            font-size: 13px;
+            font-weight: 700;
+            color: #FFFFFF;
+            vertical-alignment: center;
+        }
+    }
+}
+
 export component HomeScreen inherits Rectangle {
     in property <bool> shown;
     in property <length> top-inset;
@@ -90,13 +138,14 @@ export component HomeScreen inherits Rectangle {
     callback open-budgets;
     callback open-tx(Tx);
     callback quick-logged;
+    callback open-balance;
 
     background: Theme.surface;
 
-    property <length> header-h: 300px + top-inset;
+    property <length> header-h: 336px + top-inset;
     property <float> scroll: clamp(-flick.content-y / 1px, 0, 400);
     // Balance counts up on entry and glides to new values after each save.
-    property <float> balance: shown ? App.left : 0;
+    property <float> balance: shown ? App.total-balance : 0;
     animate balance { duration: Theme.ms(1200ms); easing: cubic-bezier(0.16, 1, 0.3, 1); }
 
     header := LiquidHeader {
@@ -145,43 +194,88 @@ export component HomeScreen inherits Rectangle {
                         }
                     }
                     Rectangle { vertical-stretch: 1; }
-                    Text {
-                        text: "Left to spend in " + App.month;
-                        font-size: 14px;
-                        font-weight: 500;
-                        color: Theme.mint.mix(#FFFFFF, 0.25);
-                    }
-                    HorizontalLayout {
-                        alignment: start;
-                        spacing: 8px;
-                        Text {
-                            text: "KES";
-                            font-size: Type.display;
-                            font-weight: 700;
-                            letter-spacing: -1.2px;
-                            color: #FFFFFF;
+                    // Total balance: tap for the M-PESA / M-Shwari breakdown.
+                    TouchArea {
+                        accessible-role: button;
+                        accessible-label: "Total balance KES " + App.total-balance + ". Show accounts";
+                        clicked => { root.open-balance(); }
+                        VerticalLayout {
+                            spacing: 0px;
+                            HorizontalLayout {
+                                spacing: 6px;
+                                alignment: start;
+                                Text {
+                                    text: "Total balance";
+                                    font-size: 14px;
+                                    font-weight: 500;
+                                    color: Theme.mint.mix(#FFFFFF, 0.25);
+                                    vertical-alignment: center;
+                                }
+                                if App.sms-state == 1: Icon {
+                                    y: (parent.height - self.height) / 2;
+                                    name: "refresh";
+                                    size: 14px;
+                                    weight: 2px;
+                                    color: Theme.mint.mix(#FFFFFF, 0.25);
+                                    transform-rotation: Theme.reduce-motion ? 0deg : mod(animation-tick() / 1ms, 900) / 900 * 360deg;
+                                }
+                            }
+                            Rectangle { height: 2px; }
+                            HorizontalLayout {
+                                alignment: start;
+                                spacing: 10px;
+                                Text {
+                                    text: "KES";
+                                    font-size: Type.display;
+                                    font-weight: 700;
+                                    letter-spacing: -1.2px;
+                                    color: #FFFFFF;
+                                }
+                                Text {
+                                    text: App.balance-known ? Fmt.num(round(root.balance)) : "—";
+                                    font-size: Type.display;
+                                    font-weight: 700;
+                                    letter-spacing: -1.3px;
+                                    color: #FFFFFF;
+                                }
+                            }
+                            Rectangle { height: 12px; }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                AccountPill {
+                                    label: "M-PESA";
+                                    amount: App.mpesa-balance;
+                                    known: App.has-mpesa;
+                                    dot: Theme.mint;
+                                    index: 0;
+                                    shown: root.shown;
+                                }
+                                AccountPill {
+                                    label: "M-Shwari";
+                                    amount: App.mshwari-balance;
+                                    known: App.has-mshwari;
+                                    dot: #A9C4FF;
+                                    index: 1;
+                                    shown: root.shown;
+                                }
+                            }
+                            Rectangle { height: 8px; }
+                            Text {
+                                text: App.balance-note;
+                                font-size: Type.caption;
+                                color: #FFFFFFA8;
+                                overflow: elide;
+                            }
                         }
-                        Text {
-                            text: Fmt.num(round(root.balance));
-                            font-size: Type.display;
-                            font-weight: 700;
-                            letter-spacing: -1.3px;
-                            color: #FFFFFF;
-                        }
                     }
-                    Rectangle { height: 14px; }
-                    ProgressBar {
-                        height: 8px;
-                        progress: App.spent-progress;
-                        shown: root.shown;
-                        delay: 250ms;
-                        fill: Theme.mint;
-                        track: #FFFFFF26;
-                    }
+                    Rectangle { height: 16px; }
+                    Rectangle { height: 1px; background: #FFFFFF1C; }
                     Rectangle { height: 14px; }
                     HorizontalLayout {
+                        spacing: 6px;
                         Text {
-                            text: "Safe today ";
+                            text: "Safe today";
                             font-size: 14px;
                             color: #FFFFFFD0;
                         }
@@ -193,7 +287,7 @@ export component HomeScreen inherits Rectangle {
                         }
                         Rectangle { horizontal-stretch: 1; }
                         Text {
-                            text: App.days-left == 1 ? "Last day" : "\{App.days-left} days left";
+                            text: App.days-left == 1 ? "Last day of " + App.month : "\{App.days-left} days left";
                             font-size: 14px;
                             color: #FFFFFFD0;
                         }

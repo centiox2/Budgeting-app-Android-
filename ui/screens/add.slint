@@ -420,6 +420,11 @@ export component DetailsPage inherits Rectangle {
         y: parent.height - self.height;
         height: 56px + 20px + root.bottom-inset;
         background: Theme.surface;
+        Rectangle {
+            y: -24px;
+            height: 24px;
+            background: @linear-gradient(180deg, Theme.surface.transparentize(1) 0%, Theme.surface 100%);
+        }
         Button {
             x: 20px;
             y: 6px;

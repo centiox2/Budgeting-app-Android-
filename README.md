@@ -8,7 +8,8 @@ Log an expense in three taps: **amount → category → save**. Quick add is an 
 
 ## Features
 
-- **Home:** a liquid header (five soft blobs drifting on 13–23 s loops) behind "left to spend", today's safe-to-spend amount, one-tap **Log again** cards, today's list, and a budget alert that pulses gently.
+- **Home:** your **total balance** (M-PESA + M-Shwari) on a liquid header (five soft blobs drifting on 13–23 s loops), with a pill for each account, today's safe-to-spend amount, one-tap **Log again** cards, today's list, and a budget alert that pulses gently.
+- **Balances from SMS:** on Android the app reads Safaricom's confirmation messages ("New M-PESA balance is Ksh…", "M-Shwari balance is Ksh…") and uses the newest balance for each account. It syncs at launch and every time you come back to the app. Fuliza limits and amounts owed are ignored. Tap the balance to see where each figure came from, sync again, or type a balance yourself. A newer SMS replaces a typed figure.
 - **Add sheet:** Expense/Income switch, a keypad with `00`, a live hint ("Dining will have KES 1,350 left") shown before you save, eight category tiles, and M-Pesa as the default payment method.
 - **Details:** payment method, date (today, yesterday, or any of the last two weeks), place, note, monthly repeat, and an even split that records only your half.
 - **Saved:** a circular reveal from the Save button, a check that pops and draws itself, ripples, and the category's budget bar filling to its new level. **Undo** works from here.
@@ -17,7 +18,13 @@ Log an expense in three taps: **amount → category → save**. Quick add is an 
 - **Categories:** Needs, Wants, Savings & giving, and Income, with search. You can create your own categories with a name, group, icon and budget.
 - **Themes:** five accents (Emerald, Ocean, Plum, Ember, Graphite), each in light or dark. Switching cross-fades every colour token over 650 ms.
 - **Reduce motion** stops the liquid header, the caret blink, and all transitions.
-- Data is saved on the device as JSON in the app's private storage and written atomically. Nothing leaves the phone.
+- Data is saved on the device as JSON in the app's private storage and written atomically. Nothing leaves the phone, including SMS contents: only the two balance figures are kept.
+
+### About the SMS permission
+
+The app asks for `READ_SMS` the first time it opens. If you say no, everything else still works and you can enter balances by hand. You can turn it on later in *Settings › Apps › Quick add › Permissions*.
+
+Google Play only allows `READ_SMS` for apps that are the default SMS app or qualify for an exception. That's fine for sideloading, but a Play Store release would need a different approach, such as a share-to-app action or Safaricom's API.
 
 ## Motion
 
@@ -39,7 +46,9 @@ All animations run through `Theme.ms()`, which returns zero when Reduce Motion i
 
 ```
 src/
-  model.rs      data: categories, transactions, budgets, persistence, maths (unit-tested)
+  model.rs      data: categories, transactions, budgets, wallet, persistence (unit-tested)
+  sms.rs        parses M-PESA / M-Shwari balances out of Safaricom SMS (unit-tested)
+  android_sms.rs  READ_SMS permission + inbox query through JNI (Android only)
   app.rs        glue: fills the Slint models and implements every UI callback
   lib.rs        android_main + desktop entry
 ui/
@@ -83,6 +92,7 @@ The GitHub Actions workflow (`.github/workflows/android.yml`) runs the tests and
 ```sh
 cargo run --release --example screenshot -- docs/screens            # every screen
 cargo run --release --example screenshot -- out 04a 08              # only some
+SHOT_W=360 SHOT_H=780 SHOT_TOP=32 SHOT_BOTTOM=20 cargo run --release --example screenshot -- out   # small phone with system bars
 ```
 
 The harness drives a fake clock frame by frame, so it can capture animations part-way through (the `*a-*` files).
