@@ -61,13 +61,15 @@ export global Groups {
 // evaluated, so entrance animations key off `live` rather than `on`.
 export component Stage {
     in property <bool> on;
+    // Once shown, stay shown: entrance animations play on the first visit only.
+    in property <bool> keep: false;
     out property <bool> live: false;
     init => {
         if (root.on) { arm.running = true; }
     }
     changed on => {
         if (!root.on) {
-            root.live = false;
+            if (!root.keep) { root.live = false; }
             arm.running = false;
         } else {
             arm.running = true;
@@ -361,13 +363,22 @@ export component CategoryTile inherits Pressable {
                 }
             }
         }
-        Text {
-            text: root.text;
-            horizontal-alignment: center;
-            font-size: Type.caption;
-            font-weight: root.selected ? 700 : 500;
-            color: root.dashed ? Theme.text-2 : Theme.text;
-            overflow: elide;
+        // Keep clear of the border: two-word names wrap, long single words
+        // step down a size, and anything longer is shortened with "…".
+        HorizontalLayout {
+            padding-left: 6px;
+            padding-right: 6px;
+            Text {
+                text: root.text;
+                horizontal-alignment: center;
+                font-size: root.text.character-count > 8 ? Type.micro : Type.caption;
+                font-weight: root.selected ? 700 : 500;
+                color: root.dashed ? Theme.text-2 : Theme.text;
+                wrap: word-wrap;
+                overflow: elide;
+                min-width: 0;
+                max-height: 2 * 15px;
+            }
         }
     }
 }

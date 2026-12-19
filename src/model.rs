@@ -289,12 +289,12 @@ impl Store {
             c(1, "Dining", "dining", Wants, 8_000, true),
             c(2, "Groceries", "cart", Needs, 20_000, true),
             c(3, "Transport", "bus", Needs, 12_000, true),
-            c(4, "Bills", "bolt", Needs, 15_000, true),
+            c(4, "Bills", "receipt", Needs, 15_000, true),
             c(5, "Airtime", "phone", Needs, 3_000, true),
             c(6, "Family", "heart", Savings, 6_000, true),
             c(7, "Fun", "star", Wants, 5_000, true),
             c(8, "Rent", "home", Needs, 25_000, false),
-            c(9, "School fees", "book", Needs, 0, false),
+            c(9, "School fees", "cap", Needs, 0, false),
             c(10, "Health", "pulse", Needs, 4_000, false),
             c(11, "Water", "drop", Needs, 1_000, false),
             c(12, "Shopping", "bag", Wants, 5_000, false),
@@ -306,12 +306,12 @@ impl Store {
             // Income
             c(50, "Salary", "briefcase", Group::Income, 0, true),
             c(51, "Business", "store", Group::Income, 0, true),
-            c(52, "Side hustle", "bolt", Group::Income, 0, true),
+            c(52, "Side hustle", "laptop", Group::Income, 0, true),
             c(53, "Gift", "gift", Group::Income, 0, true),
             c(54, "Refund", "refresh", Group::Income, 0, true),
             c(55, "Chama", "people", Group::Income, 0, true),
             c(56, "Interest", "trend", Group::Income, 0, true),
-            c(RECEIVED, "Received", "wallet", Group::Income, 0, false),
+            c(RECEIVED, "Received", "receive", Group::Income, 0, false),
         ];
 
         let today = now().date_naive();
@@ -370,7 +370,7 @@ impl Store {
             settings: Settings::default(),
             wallet,
             ignored_codes: Vec::new(),
-            version: 2,
+            version: 3,
             next_id,
             path: None,
         }
@@ -390,6 +390,16 @@ impl Store {
                 }
             }
             self.version = 2;
+            self.save();
+        }
+        if self.version < 3 {
+            // Better-fitting icons for built-in categories, unless the user changed them.
+            for (id, old, new) in [(4, "bolt", "receipt"), (9, "book", "cap"), (52, "bolt", "laptop"), (RECEIVED, "wallet", "receive")] {
+                if let Some(c) = self.categories.iter_mut().find(|c| c.id == id && c.icon == old) {
+                    c.icon = new.into();
+                }
+            }
+            self.version = 3;
             self.save();
         }
     }
@@ -839,6 +849,19 @@ mod tests {
         s.migrate();
         assert!(s.transactions.iter().all(|t| t.sample));
         assert!(s.category(OTHER).is_some() && s.category(RECEIVED).is_some());
+        assert_eq!(s.category(9).unwrap().icon, "cap");
+    }
+
+    #[test]
+    fn icon_migration_keeps_user_choices() {
+        let mut s = Store::seed();
+        s.version = 2;
+        s.categories.iter_mut().find(|c| c.id == 9).unwrap().icon = "book".into();
+        s.categories.iter_mut().find(|c| c.id == 4).unwrap().icon = "star".into();
+        s.migrate();
+        assert_eq!(s.category(9).unwrap().icon, "cap");
+        assert_eq!(s.category(4).unwrap().icon, "star");
+        assert_eq!(s.version, 3);
     }
 
     #[test]

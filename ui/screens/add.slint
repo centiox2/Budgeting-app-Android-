@@ -314,6 +314,7 @@ export component DetailsPage inherits Rectangle {
                 spacing: 10px;
                 for m in (Draft.kind == 1 ? ["Bank", "M-Pesa", "Cash"] : ["M-Pesa", "Cash", "Card"]): OptionTile {
                     text: m;
+                    icon: m == "M-Pesa" ? "phone" : m == "Cash" ? "cash" : m == "Card" ? "card" : "bank";
                     selected: Draft.method == m;
                     clicked => { Draft.method = m; }
                 }

@@ -197,7 +197,7 @@ export component CreateCategorySheet inherits BottomSheet {
         Text { text: "Icon"; font-size: Type.body-s; font-weight: 600; color: Theme.text-2; }
         Rectangle {
             property <length> cell: (self.width - 7 * 8px) / 8;
-            height: 2 * self.cell + 8px;
+            height: ceil(Icons.choices.length / 8) * (self.cell + 8px) - 8px;
             for k[i] in Icons.choices: Pressable {
                 x: mod(i, 8) * (parent.cell + 8px);
                 y: floor(i / 8) * (parent.cell + 8px);

@@ -32,7 +32,7 @@ Google Play only allows `READ_SMS` for apps that are the default SMS app or qual
 | Moment | Motion |
 |---|---|
 | Bottom sheets | Slide up in 460 ms on `cubic-bezier(.32,.72,0,1)` over a fading backdrop; drag the handle down to dismiss |
-| Tabs | Cross-fade with a 16 px rise; a pill slides behind the active icon with a little overshoot |
+| Tabs | Quick 140 ms cross-fade; a pill slides behind the active icon with a little overshoot. Each screen's entrance (staggered rows, filling bars, counting numbers) plays the first time it opens, not on every switch |
 | Press feedback | Every tappable surface shrinks to 93–98% and springs back |
 | Balance & ring | Count up on entry; the balance glides to its new value after each save |
 | Lists & tiles | Staggered fade-and-rise (45 ms per row, 28 ms per tile) |
@@ -54,7 +54,7 @@ src/
   lib.rs        android_main + desktop entry
 ui/
   theme.slint   palettes, tokens, type scale, number formatting
-  icons.slint   line icon set (24 px grid, 1.8 px round stroke)
+  icons.slint   73 line icons (24 px grid, 1.8 px round stroke), 54 of them offered for categories: boda boda, fuel, gas, school, receipt, TV, Wi-Fi, medicine, shamba, church, salon, chama, loans, bank…
   components.slint  buttons, tiles, keypad, progress bar, ring, rows, Stage helper
   sheet.slint   BottomSheet (drag to dismiss) and the Draft entry state
   state.slint   the `App` global: everything Rust provides and every action

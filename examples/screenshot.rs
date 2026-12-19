@@ -195,7 +195,24 @@ fn main() {
     if want("07") { shot(&window, &dir, "07-activity"); }
 
     ui.set_tab(2);
-    advance(450);
+    if only.iter().any(|o| o == "fr") {
+        // Frame-by-frame look at the tab transition (not part of the docs set).
+        for (i, ms) in [0u64, 60, 120, 200, 320, 500, 800, 1200].iter().enumerate() {
+            let prev = if i == 0 { 0 } else { [0u64, 60, 120, 200, 320, 500, 800, 1200][i - 1] };
+            advance(ms - prev);
+            shot(&window, &dir, &format!("fr-budgets-{ms:04}"));
+        }
+        // Second visit: should be a plain cross-fade with everything already in place.
+        ui.set_tab(0);
+        advance(600);
+        ui.set_tab(2);
+        advance(60);
+        shot(&window, &dir, "fr-budgets-revisit-0060");
+        advance(200);
+        shot(&window, &dir, "fr-budgets-revisit-0260");
+    } else {
+        advance(450);
+    }
     if want("08a") { shot(&window, &dir, "08a-budgets-entering"); }
     advance(2000);
     if want("08") { shot(&window, &dir, "08-budgets"); }
@@ -249,6 +266,50 @@ fn main() {
     ui.set_create_open(true);
     advance(1800);
     if want("15") { shot(&window, &dir, "15-create-graphite"); }
+
+    // Stress: long names and big numbers, to catch text that doesn't fit.
+    if only.iter().any(|o| o == "stress") {
+        app.invoke_set_accent(0);
+        app.invoke_set_dark(false);
+        ui.set_create_open(false);
+        let id = app.invoke_create_category("Kids school transport".into(), 0, "moto".into(), 1_250_000);
+        app.invoke_create_category("Electricity".into(), 0, "bulb".into(), 45_000);
+        app.invoke_set_balance(0, 1_234_567);
+        app.invoke_set_balance(1, 2_345_678);
+        let now = chrono::Local::now().timestamp();
+        let big = "TMX1Q2W3E4 Confirmed. Ksh1,234,567.00 paid to MAMA MBOGA WHOLESALE AND RETAIL SUPPLIES KAWANGWARE BRANCH. on 19/12/26 at 3:00 PM.New M-PESA balance is Ksh1,234,567.00. Transaction cost, Ksh105.00.";
+        pesa::app::apply_sms(pesa::sms::Outcome::Read(pesa::sms::read_inbox(vec![(big, now - 30)])));
+        let _ = id;
+        ui.set_tab(0);
+        advance(2500);
+        shot(&window, &dir, "stress-home");
+        ui.set_balance_open(true);
+        advance(1200);
+        shot(&window, &dir, "stress-balances");
+        ui.set_balance_open(false);
+        advance(800);
+        if let Some(t) = app.get_today().iter().last() {
+            ui.invoke_show_tx(t);
+        }
+        advance(1200);
+        shot(&window, &dir, "stress-tx");
+        ui.set_tx_open(false);
+        for (tab, name) in [(1, "activity"), (2, "budgets"), (3, "categories")] {
+            ui.set_tab(tab);
+            advance(2500);
+            shot(&window, &dir, &format!("stress-{name}"));
+        }
+        ui.set_tab(0);
+        ui.invoke_open_add(0, id);
+        draft.set_digits("9999999".into());
+        advance(1500);
+        shot(&window, &dir, "stress-add");
+        ui.set_add_open(false);
+        app.invoke_quick_log(0);
+        ui.set_saved_open(true);
+        advance(2000);
+        shot(&window, &dir, "stress-saved");
+    }
 
     let _ = std::fs::remove_dir_all(&data);
 }

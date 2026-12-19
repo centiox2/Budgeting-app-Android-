@@ -66,13 +66,6 @@ export component BudgetsScreen inherits Rectangle {
                 border-radius: 22px;
                 background: Theme.dark ? Theme.surface.brighter(0.5) : Theme.deep;
                 clip: true;
-                // A slow sheen sweeping across the card.
-                Rectangle {
-                    property <float> t: root.shown && !Theme.reduce-motion ? mod(animation-tick() / 1ms, 9000) / 9000 : 0;
-                    x: -parent.width + parent.width * 2.4 * self.t;
-                    width: parent.width * 0.6;
-                    background: @linear-gradient(90deg, #FFFFFF00 0%, #FFFFFF0C 50%, #FFFFFF00 100%);
-                }
                 HorizontalLayout {
                     padding: 18px;
                     spacing: 16px;
@@ -101,27 +94,25 @@ export component BudgetsScreen inherits Rectangle {
                             text: App.month + " · \{App.days-left} days left";
                             font-size: Type.caption;
                             color: #FFFFFFB8;
+                            overflow: elide;
+                            min-width: 0;
                         }
-                        HorizontalLayout {
-                            alignment: start;
-                            spacing: 6px;
-                            Text {
-                                text: Fmt.num(round(root.shown-spent));
-                                font-size: 22px;
-                                font-weight: 700;
-                                color: #FFFFFF;
-                            }
-                            Text {
-                                text: "of " + Fmt.num(App.budget-total);
-                                font-size: 22px;
-                                font-weight: 700;
-                                color: #FFFFFF;
-                            }
+                        // Steps down a size for seven-figure budgets so it never pushes the page wider.
+                        Text {
+                            property <string> full: Fmt.num(App.spent-total) + " of " + Fmt.num(App.budget-total);
+                            text: Fmt.num(round(root.shown-spent)) + " of " + Fmt.num(App.budget-total);
+                            font-size: self.full.character-count > 20 ? 16px : self.full.character-count > 16 ? 19px : 22px;
+                            font-weight: 700;
+                            color: #FFFFFF;
+                            overflow: elide;
+                            min-width: 0;
                         }
                         Text {
                             text: App.pace;
                             font-size: Type.caption;
                             color: #FFFFFFB8;
+                            overflow: elide;
+                            min-width: 0;
                         }
                     }
                 }
@@ -160,6 +151,8 @@ export component BudgetsScreen inherits Rectangle {
                             font-weight: 600;
                             color: Theme.text;
                             horizontal-stretch: 1;
+                            overflow: elide;
+                            min-width: 0;
                         }
                         HorizontalLayout {
                             spacing: 4px;
@@ -187,6 +180,8 @@ export component BudgetsScreen inherits Rectangle {
                         text: b.caption;
                         font-size: Type.caption;
                         color: Theme.text-2;
+                        overflow: elide;
+                        min-width: 0;
                     }
                 }
                 if i < App.budgets.length - 1: Rectangle {
