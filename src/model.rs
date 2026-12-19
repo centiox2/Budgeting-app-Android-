@@ -66,6 +66,12 @@ pub struct Transaction {
     pub at: i64,
     #[serde(default)]
     pub repeats: bool,
+    /// M-PESA transaction code when imported from (or matched to) an SMS.
+    #[serde(default)]
+    pub code: Option<String>,
+    /// Part of the demo data shown before the first real import.
+    #[serde(default)]
+    pub sample: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -77,7 +83,43 @@ pub struct Settings {
     /// The SMS permission prompt has been shown once already.
     #[serde(default)]
     pub sms_asked: bool,
+    /// Turn M-PESA confirmations into transactions.
+    #[serde(default = "yes")]
+    pub import_sms: bool,
 }
+
+fn yes() -> bool {
+    true
+}
+
+/// Imported transactions don't reach further back than this.
+pub const IMPORT_DAYS: i64 = 62;
+pub const OTHER: u32 = 17;
+pub const RECEIVED: u32 = 57;
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct ImportReport {
+    pub added: usize,
+    pub matched: usize,
+    pub removed: usize,
+    pub cleared_sample: bool,
+}
+
+/// Payee keywords → category name, for first-time payees.
+const RULES: &[(&str, &[&str])] = &[
+    ("Groceries", &["naivas", "carrefour", "quickmart", "quick mart", "chandarana", "magunas", "cleanshelf", "supermarket", "mart", "grocer", "butchery"]),
+    ("Dining", &["java", "kfc", "chicken", "cafe", "caffe", "restaurant", "hotel", "pizza", "eatery", "grill", "bistro", "kitchen", "bakery", "coffee", "nyama"]),
+    ("Transport", &["uber", "bolt", "little cab", "sacco", "shuttle", "fuel", "petrol", "shell", "totalenergies", "rubis", "parking", "matatu"]),
+    ("Water", &["water"]),
+    ("Bills", &["kplc", "kenya power", "zuku", "dstv", "gotv", "safaricom home", "faiba", "startimes", "fibre", "internet", "nhif"]),
+    ("Airtime", &["airtime", "bundles"]),
+    ("Health", &["hospital", "pharma", "chemist", "clinic", "medical", "dental"]),
+    ("School fees", &["school", "academy", "college", "university"]),
+    ("Rent", &["rent", "apartments", "properties"]),
+    ("Fun", &["cinema", "netflix", "spotify", "showmax", "imax"]),
+    ("Shopping", &["jumia", "kilimall", "boutique", "fashion", "shop"]),
+    ("Chama", &["chama"]),
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Source {
@@ -140,7 +182,7 @@ impl Wallet {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { name: "Kamau".into(), accent: 0, dark: false, reduce_motion: false, sms_asked: false }
+        Settings { name: "Kamau".into(), accent: 0, dark: false, reduce_motion: false, sms_asked: false, import_sms: true }
     }
 }
 
@@ -152,6 +194,11 @@ pub struct Store {
     pub settings: Settings,
     #[serde(default)]
     pub wallet: Wallet,
+    /// Codes of imported transactions the user deleted or Safaricom reversed.
+    #[serde(default)]
+    pub ignored_codes: Vec<String>,
+    #[serde(default)]
+    pub version: u32,
     pub next_id: u64,
     #[serde(skip)]
     pub path: Option<PathBuf>,
@@ -193,6 +240,7 @@ impl Store {
             if let Ok(text) = std::fs::read_to_string(p) {
                 if let Ok(mut s) = serde_json::from_str::<Store>(&text) {
                     s.path = path.clone();
+                    s.migrate();
                     return s;
                 }
             }
@@ -245,6 +293,7 @@ impl Store {
             c(14, "Chama", "people", Savings, 5_000, false),
             c(15, "Emergency", "shield", Savings, 15_000, false),
             c(16, "Giving", "hand", Savings, 2_000, false),
+            c(OTHER, "Other", "tag", Wants, 0, false),
             // Income
             c(50, "Salary", "briefcase", Group::Income, 0, true),
             c(51, "Business", "store", Group::Income, 0, true),
@@ -253,6 +302,7 @@ impl Store {
             c(54, "Refund", "refresh", Group::Income, 0, true),
             c(55, "Chama", "people", Group::Income, 0, true),
             c(56, "Interest", "trend", Group::Income, 0, true),
+            c(RECEIVED, "Received", "wallet", Group::Income, 0, false),
         ];
 
         let today = now().date_naive();
@@ -274,6 +324,8 @@ impl Store {
                 method: method.into(),
                 at: ts(d, h, m),
                 repeats: false,
+                code: None,
+                sample: true,
             }
         };
         use Kind::{Expense, Income};
@@ -303,7 +355,176 @@ impl Store {
         // Placeholder balances until the first SMS sync (or the user types them).
         let sample = |cents| Some(Balance { cents, at: ts(today, 13, 42), source: Source::Sample });
         let wallet = Wallet { mpesa: sample(907_950), mshwari: sample(550_000) };
-        Store { categories, transactions, settings: Settings::default(), wallet, next_id, path: None }
+        Store {
+            categories,
+            transactions,
+            settings: Settings::default(),
+            wallet,
+            ignored_codes: Vec::new(),
+            version: 2,
+            next_id,
+            path: None,
+        }
+    }
+
+    /// Brings data saved by older versions up to date.
+    fn migrate(&mut self) {
+        if self.version < 2 {
+            // v1 stored the demo data without marking it.
+            let seed = Store::seed();
+            for t in &mut self.transactions {
+                t.sample = seed.transactions.iter().any(|x| x.id == t.id && x.title == t.title && x.amount == t.amount);
+            }
+            for c in seed.categories.iter().filter(|c| c.id == OTHER || c.id == RECEIVED) {
+                if self.category(c.id).is_none() {
+                    self.categories.push(c.clone());
+                }
+            }
+            self.version = 2;
+            self.save();
+        }
+    }
+
+    pub fn has_sample(&self) -> bool {
+        self.transactions.iter().any(|t| t.sample)
+    }
+
+    fn category_named(&self, name: &str) -> Option<u32> {
+        self.categories.iter().find(|c| c.name.eq_ignore_ascii_case(name) && c.group != Group::Income).map(|c| c.id)
+    }
+
+    /// Picks a category for an imported transaction: whatever this payee got
+    /// last time, else a keyword match, else Other / Received.
+    pub fn guess_category(&self, t: &crate::sms::SmsTx) -> u32 {
+        let kind = if t.flow == crate::sms::Flow::In { Kind::Income } else { Kind::Expense };
+        if let Some(prev) = self
+            .transactions
+            .iter()
+            .rev()
+            .find(|x| !x.sample && x.kind == kind && x.title.eq_ignore_ascii_case(&t.party) && self.category(x.category).is_some())
+        {
+            return prev.category;
+        }
+        if kind == Kind::Income {
+            return RECEIVED;
+        }
+        let name = t.party.to_lowercase();
+        if t.kind_hint == "airtime" {
+            if let Some(id) = self.category_named("Airtime") {
+                return id;
+            }
+        }
+        for (cat, words) in RULES {
+            if words.iter().any(|w| name.contains(w)) {
+                if let Some(id) = self.category_named(cat) {
+                    return id;
+                }
+            }
+        }
+        OTHER
+    }
+
+    /// Adds new M-PESA transactions from the inbox. Returns what changed.
+    pub fn import_sms(&mut self, inbox: &crate::sms::Inbox, now: i64) -> ImportReport {
+        use crate::sms::Flow;
+        let mut report = ImportReport::default();
+        for id in [OTHER, RECEIVED] {
+            if self.category(id).is_none() {
+                if let Some(c) = Store::seed().categories.into_iter().find(|c| c.id == id) {
+                    self.categories.push(c);
+                }
+            }
+        }
+
+        // Reversed by Safaricom: drop it and never bring it back.
+        for code in &inbox.reversed {
+            let before = self.transactions.len();
+            self.transactions.retain(|t| t.code.as_deref() != Some(code.as_str()));
+            report.removed += before - self.transactions.len();
+            if !self.ignored_codes.contains(code) {
+                self.ignored_codes.push(code.clone());
+            }
+        }
+
+        let since = now - IMPORT_DAYS * 86_400;
+        let mut fresh: Vec<&crate::sms::SmsTx> = inbox
+            .txs
+            .iter()
+            .filter(|t| t.at >= since)
+            .filter(|t| !self.ignored_codes.contains(&t.code) && !inbox.reversed.contains(&t.code))
+            .filter(|t| !self.transactions.iter().any(|x| x.code.as_deref() == Some(t.code.as_str())))
+            .collect();
+        fresh.sort_by_key(|t| t.at);
+
+        if !fresh.is_empty() && self.has_sample() {
+            // Real money arrived: the demo data has served its purpose.
+            self.transactions.retain(|t| !t.sample);
+            report.cleared_sample = true;
+        }
+
+        let shillings = |c: i64| (c + 50) / 100;
+        for t in fresh {
+            let kind = if t.flow == Flow::In { Kind::Income } else { Kind::Expense };
+            let principal = shillings(t.cents);
+            let total = shillings(t.cents + t.fee_cents);
+            let fee_note = if t.fee_cents > 0 { format!("Includes KES {} fee", group_digits(shillings(t.fee_cents))) } else { String::new() };
+
+            // Already logged by hand? Attach the SMS to that entry instead.
+            if let Some(m) = self.transactions.iter_mut().find(|x| {
+                x.code.is_none() && !x.sample && x.kind == kind && x.amount == principal && (x.at - t.at).abs() <= 6 * 3600
+            }) {
+                m.code = Some(t.code.clone());
+                m.method = "M-Pesa".into();
+                if total != principal {
+                    m.amount = total;
+                    if m.note.is_empty() {
+                        m.note = fee_note;
+                    }
+                }
+                report.matched += 1;
+                continue;
+            }
+
+            let category = self.guess_category(t);
+            self.transactions.push(Transaction {
+                id: self.next_id,
+                kind,
+                amount: total,
+                category,
+                title: t.party.clone(),
+                note: fee_note,
+                method: "M-Pesa".into(),
+                at: t.at,
+                repeats: false,
+                code: Some(t.code.clone()),
+                sample: false,
+            });
+            self.next_id += 1;
+            report.added += 1;
+        }
+        if report != ImportReport::default() {
+            self.transactions.sort_by_key(|t| t.at);
+            self.save();
+        }
+        report
+    }
+
+    /// Changes a transaction's category. Other imports from the same payee
+    /// still sitting in Other / Received follow along. Returns how many moved.
+    pub fn set_category(&mut self, id: u64, category: u32) -> usize {
+        let Some(title) = self.transactions.iter().find(|t| t.id == id).map(|t| t.title.clone()) else { return 0 };
+        let mut moved = 0;
+        for t in &mut self.transactions {
+            let same_payee = t.code.is_some() && t.title.eq_ignore_ascii_case(&title) && (t.category == OTHER || t.category == RECEIVED);
+            if t.id == id || same_payee {
+                if t.category != category {
+                    t.category = category;
+                    moved += 1;
+                }
+            }
+        }
+        self.save();
+        moved
     }
 
     pub fn category(&self, id: u32) -> Option<&Category> {
@@ -321,6 +542,12 @@ impl Store {
     }
 
     pub fn remove(&mut self, id: u64) {
+        // Deleting an imported transaction keeps it from coming back on the next sync.
+        if let Some(code) = self.transactions.iter().find(|t| t.id == id).and_then(|t| t.code.clone()) {
+            if !self.ignored_codes.contains(&code) {
+                self.ignored_codes.push(code);
+            }
+        }
         self.transactions.retain(|t| t.id != id);
         self.save();
     }
@@ -491,6 +718,70 @@ mod tests {
         assert!(!w.merge_sms(&newer));
     }
 
+    fn sms_tx(code: &str, flow: crate::sms::Flow, cents: i64, party: &str, at: i64) -> crate::sms::SmsTx {
+        crate::sms::SmsTx { code: code.into(), flow, cents, fee_cents: 0, party: party.into(), kind_hint: "", at }
+    }
+
+    #[test]
+    fn import_flow() {
+        use crate::sms::{Flow, Inbox};
+        let mut s = Store::seed();
+        let now = super::now().timestamp();
+        // A manual entry that the SMS should merge into.
+        s.transactions.push(Transaction {
+            id: 999, kind: Kind::Expense, amount: 650, category: 1, title: "Lunch".into(), note: String::new(),
+            method: "M-Pesa".into(), at: now - 600, repeats: false, code: None, sample: false,
+        });
+        let inbox = Inbox {
+            txs: vec![
+                sms_tx("AAA1111111", Flow::Out, 65_000, "Java House", now - 500),
+                sms_tx("BBB2222222", Flow::Out, 47_000, "Naivas Westlands", now - 400),
+                sms_tx("CCC3333333", Flow::In, 1_000_000, "Acme LTD", now - 300),
+                sms_tx("DDD4444444", Flow::Out, 30_000, "Jane Doe", now - 200),
+                sms_tx("OLD0000000", Flow::Out, 100, "Ancient", now - 400 * 86_400),
+            ],
+            ..Default::default()
+        };
+        let r = s.import_sms(&inbox, now);
+        assert!(r.cleared_sample);
+        assert_eq!((r.added, r.matched), (3, 1));
+        assert!(!s.has_sample());
+        fn by(s: &Store, c: &str) -> Transaction { s.transactions.iter().find(|t| t.code.as_deref() == Some(c)).unwrap().clone() }
+        assert_eq!(by(&s, "AAA1111111").title, "Lunch"); // merged, kept the user's name
+        assert_eq!(s.category(by(&s, "BBB2222222").category).unwrap().name, "Groceries");
+        assert_eq!(by(&s, "CCC3333333").category, RECEIVED);
+        assert_eq!(by(&s, "DDD4444444").category, OTHER);
+
+        // Syncing again adds nothing.
+        assert_eq!(s.import_sms(&inbox, now), ImportReport::default());
+
+        // Recategorise Jane once; her next transfer follows.
+        let jane = by(&s, "DDD4444444").id;
+        s.set_category(jane, 6);
+        let more = Inbox { txs: vec![sms_tx("EEE5555555", Flow::Out, 20_000, "JANE DOE", now)], ..Default::default() };
+        s.import_sms(&more, now);
+        assert_eq!(by(&s, "EEE5555555").category, 6);
+
+        // Deleted imports and reversals stay gone.
+        s.remove(by(&s, "BBB2222222").id);
+        assert_eq!(s.import_sms(&inbox, now).added, 0);
+        let rev = Inbox { reversed: vec!["EEE5555555".into()], ..Default::default() };
+        assert_eq!(s.import_sms(&rev, now).removed, 1);
+    }
+
+    #[test]
+    fn migrates_v1_sample_data() {
+        let mut s = Store::seed();
+        s.version = 1;
+        for t in &mut s.transactions {
+            t.sample = false;
+        }
+        s.categories.retain(|c| c.id != OTHER && c.id != RECEIVED);
+        s.migrate();
+        assert!(s.transactions.iter().all(|t| t.sample));
+        assert!(s.category(OTHER).is_some() && s.category(RECEIVED).is_some());
+    }
+
     #[test]
     fn add_and_remove() {
         let mut s = Store::seed();
@@ -505,6 +796,8 @@ mod tests {
             method: "M-Pesa".into(),
             at: now().timestamp(),
             repeats: false,
+            code: None,
+            sample: false,
         });
         assert_eq!(s.transactions.len(), n + 1);
         s.remove(id);

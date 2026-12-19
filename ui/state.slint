@@ -93,6 +93,9 @@ export global App {
     callback set-accent(int);
     callback set-dark(bool);
     callback set-reduce-motion(bool);
+    in property <bool> import-sms: true;
+    callback set-import-sms(bool);
+    callback set-tx-category(int, int);
     callback set-name(string);
     callback reset-data();
     callback sync-sms();

@@ -137,6 +137,8 @@ export component AppWindow inherits Window {
     in-out property <bool> add-open;
     in-out property <bool> details-open;
     in-out property <bool> saved-open;
+    in-out property <int> recat-tx: -1;     // transaction being re-categorised
+    in-out property <int> recat-cat: -1;
     in-out property <int> picker-mode: 0;    // 0 closed, 1 expense, 2 income, 3 budget
     in-out property <bool> settings-open;
     in-out property <bool> create-open;
@@ -152,6 +154,11 @@ export component AppWindow inherits Window {
             : (App.pinned-expense.length > 0 ? App.pinned-expense[0].id : -1));
         add-open = true;
     }
+    public function show-tx(t: Tx) {
+        txs.show(t);
+        tx-open = true;
+    }
+
     public function toast(msg: string) {
         toast-text = msg;
         toast-on = true;
@@ -167,7 +174,7 @@ export component AppWindow inherits Window {
         if (settings-open) { settings-open = false; return true; }
         if (saved-open) { saved-open = false; return true; }
         if (details-open) { details-open = false; return true; }
-        if (picker-mode != 0) { picker-mode = 0; return true; }
+        if (picker-mode != 0) { picker-mode = 0; recat-tx = -1; return true; }
         if (add-open) { add-open = false; return true; }
         if (tab != 0) { tab = 0; return true; }
         return false;
@@ -341,12 +348,16 @@ export component AppWindow inherits Window {
             CategoriesScreen {
                 shown: pstage.live;
                 mode: root.picker-mode != 0 ? root.picker-mode : picker.last-mode;
-                selected: root.picker-mode == 3 ? -1 : Draft.category;
+                selected: root.picker-mode == 3 ? -1 : root.recat-tx >= 0 ? root.recat-cat : Draft.category;
                 top-inset: root.top-inset;
                 bottom-space: root.bottom-inset + 24px;
-                back => { root.picker-mode = 0; }
+                back => { root.picker-mode = 0; root.recat-tx = -1; }
                 picked(c) => {
-                    if (root.picker-mode == 3) {
+                    if (root.recat-tx >= 0) {
+                        App.set-tx-category(root.recat-tx, c.id);
+                        root.recat-tx = -1;
+                        root.toast("Moved to " + c.name);
+                    } else if (root.picker-mode == 3) {
                         eb.load(c.id, c.budget);
                         root.budget-open = true;
                     } else {
@@ -394,7 +405,11 @@ export component AppWindow inherits Window {
                 if (id >= 0) {
                     root.create-open = false;
                     root.toast("Category created");
-                    if (root.picker-mode == 1 || root.picker-mode == 2) {
+                    if (root.recat-tx >= 0) {
+                        App.set-tx-category(root.recat-tx, id);
+                        root.recat-tx = -1;
+                        root.picker-mode = 0;
+                    } else if (root.picker-mode == 1 || root.picker-mode == 2) {
                         Draft.category = id;
                         root.picker-mode = 0;
                     }
@@ -430,6 +445,12 @@ export component AppWindow inherits Window {
                 root.tx-open = false;
                 root.toast("Deleted");
             }
+            change-category => {
+                root.recat-tx = self.tx.id;
+                root.recat-cat = self.tx.category;
+                root.tx-open = false;
+                root.picker-mode = self.tx.income ? 2 : 1;
+            }
         }
 
         // ── Toast
@@ -438,8 +459,8 @@ export component AppWindow inherits Window {
             animate s { duration: Theme.ms(420ms); easing: cubic-bezier(0.34, 1.4, 0.64, 1); }
             visible: self.s > 0.01;
             opacity: min(1, self.s);
-            width: toast-label.preferred-width + 40px;
-            height: 44px;
+            width: min(toast-label.preferred-width + 40px, parent.width - 32px);
+            height: max(44px, toast-label.preferred-height + 22px);
             x: (parent.width - self.width) / 2;
             y: parent.height - root.tabbar-h - 20px - self.height + (1 - self.s) * 24px;
             border-radius: 22px;
@@ -452,6 +473,11 @@ export component AppWindow inherits Window {
                 font-size: Type.body-s;
                 font-weight: 600;
                 color: Theme.on-strong;
+                width: parent.width - 40px;
+                x: 20px;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+                vertical-alignment: center;
             }
         }
     }

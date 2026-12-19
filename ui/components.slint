@@ -11,6 +11,10 @@ export struct Tx {
     income: bool,
     icon: string,
     group: int,
+    category: int,
+    // Where it came from, e.g. "From M-PESA SMS · QFT12ABC".
+    source: string,
+    note: string,
 }
 
 export struct ActivityRow {

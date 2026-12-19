@@ -34,7 +34,7 @@ fn read_inner(app: &AndroidApp, ask: bool) -> jni::errors::Result<Outcome> {
             return Ok(Outcome::NoPermission { asked: ask });
         }
         let messages = query(&mut env, &activity)?;
-        Ok(Outcome::Read(sms::scan(messages.iter().map(|(b, t)| (b.as_str(), *t)))))
+        Ok(Outcome::Read(sms::read_inbox(messages.iter().map(|(b, t)| (b.as_str(), *t)))))
     })();
     if env.exception_check().unwrap_or(false) {
         let _ = env.exception_clear();

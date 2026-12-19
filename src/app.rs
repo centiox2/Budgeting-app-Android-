@@ -71,17 +71,36 @@ pub fn sync_sms(ask: bool) {
     });
 }
 
-fn apply_sms(outcome: sms::Outcome) {
+/// Applies a finished SMS read on the UI thread (public for the screenshot tool).
+pub fn apply_sms(outcome: sms::Outcome) {
     let Some((st, weak, _)) = CTX.with(|c| c.borrow().clone()) else { return };
     let Some(ui) = weak.upgrade() else { return };
     let mut s = st.borrow_mut();
     s.syncing = false;
     let state = match &outcome {
-        sms::Outcome::Read(found) => {
-            if s.store.wallet.merge_sms(found) {
+        sms::Outcome::Read(inbox) => {
+            if s.store.wallet.merge_sms(&inbox.balances) {
                 s.store.save();
             }
-            s.sms_found = Some(found.scanned);
+            s.sms_found = Some(inbox.balances.scanned);
+            if s.store.settings.import_sms {
+                let r = s.store.import_sms(inbox, model::now().timestamp());
+                let plural = |n: usize| if n == 1 { "" } else { "s" };
+                let mut parts = Vec::new();
+                if r.added > 0 {
+                    parts.push(format!("{} M-PESA transaction{} added", r.added, plural(r.added)));
+                }
+                if r.matched > 0 {
+                    parts.push(format!("{} matched", r.matched));
+                }
+                if r.removed > 0 {
+                    parts.push(format!("{} reversed", r.removed));
+                }
+                if !parts.is_empty() {
+                    let msg = parts.join(" · ");
+                    ui.invoke_toast(ss(msg));
+                }
+            }
             0
         }
         sms::Outcome::NoPermission { .. } => 2,
@@ -158,6 +177,13 @@ fn to_tx(store: &Store, t: &Transaction, with_date: bool) -> Tx {
         income: t.kind == Kind::Income,
         icon: ss(cat.map(|c| c.icon.as_str()).unwrap_or("tag")),
         group: cat.map(|c| c.group.index()).unwrap_or(0),
+        category: t.category as i32,
+        source: ss(match &t.code {
+            Some(code) => format!("From M-PESA SMS · {code}"),
+            None if t.sample => "Sample entry".into(),
+            None => format!("Added by you · {}", t.method),
+        }),
+        note: ss(&t.note),
     }
 }
 
@@ -303,6 +329,7 @@ fn refresh(ui: &AppWindow, st: &State) {
     theme.set_accent(s.settings.accent);
     theme.set_dark(s.settings.dark);
     theme.set_reduce_motion(s.settings.reduce_motion);
+    app.set_import_sms(s.settings.import_sms);
 }
 
 fn refresh_activity(ui: &AppWindow, st: &State) {
@@ -460,8 +487,9 @@ pub fn build(data_dir: Option<PathBuf>, sms_reader: Option<SmsReader>) -> Result
     refresh(&ui, &state.borrow());
     ui.global::<App>().set_sms_state(if sms_reader.is_some() { 0 } else { 3 });
     // Read balances at launch; the very first time this shows the permission prompt.
+    // Wait until the window is up and drawn before touching JNI or showing a dialog.
     if sms_reader.is_some() {
-        let _ = slint::invoke_from_event_loop(move || sync_sms(first_launch));
+        slint::Timer::single_shot(std::time::Duration::from_millis(1200), move || sync_sms(first_launch));
     }
 
     let app = ui.global::<App>();
@@ -540,6 +568,8 @@ pub fn build(data_dir: Option<PathBuf>, sms_reader: Option<SmsReader>) -> Result
                 method: method.to_string(),
                 at,
                 repeats,
+                code: None,
+                sample: false,
             };
             let id = st.store.add(t.clone());
             st.last_saved = Some(id);
@@ -573,6 +603,8 @@ pub fn build(data_dir: Option<PathBuf>, sms_reader: Option<SmsReader>) -> Result
                 method: prev.map(|p| p.method).unwrap_or_else(|| "M-Pesa".into()),
                 at: model::now().timestamp(),
                 repeats: false,
+                code: None,
+                sample: false,
             };
             let id = st.store.add(t.clone());
             st.last_saved = Some(id);
@@ -738,6 +770,23 @@ pub fn build(data_dir: Option<PathBuf>, sms_reader: Option<SmsReader>) -> Result
     });
 
     app.on_sync_sms(|| sync_sms(true));
+    let import = settings_cb(|s, _, b, _| s.import_sms = b.unwrap_or(true));
+    app.on_set_import_sms(move |b| {
+        import(None, Some(b), None);
+        if b {
+            sync_sms(false);
+        }
+    });
+    app.on_set_tx_category({
+        let st = state.clone();
+        let weak = ui.as_weak();
+        move |id, cat| {
+            let Some(ui) = weak.upgrade() else { return };
+            let mut st = st.borrow_mut();
+            st.store.set_category(id as u64, cat as u32);
+            refresh(&ui, &st);
+        }
+    });
     app.on_set_balance({
         let st = state.clone();
         let weak = ui.as_weak();

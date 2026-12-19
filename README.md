@@ -10,6 +10,7 @@ Log an expense in three taps: **amount → category → save**. Quick add is an 
 
 - **Home:** your **total balance** (M-PESA + M-Shwari) on a liquid header (five soft blobs drifting on 13–23 s loops), with a pill for each account, today's safe-to-spend amount, one-tap **Log again** cards, today's list, and a budget alert that pulses gently.
 - **Balances from SMS:** on Android the app reads Safaricom's confirmation messages ("New M-PESA balance is Ksh…", "M-Shwari balance is Ksh…") and uses the newest balance for each account. It syncs at launch and every time you come back to the app. Fuliza limits and amounts owed are ignored. Tap the balance to see where each figure came from, sync again, or type a balance yourself. A newer SMS replaces a typed figure.
+- **M-PESA transactions from SMS:** payments ("paid to", "sent to"), airtime and money received are added to Activity automatically, from the last two months. The transaction cost is included in the amount, with a note. Each one keeps its M-PESA code, so syncing again never adds duplicates. Payees are sorted by keyword (Naivas → Groceries, Uber → Transport…); unknown ones land in *Other* or *Received*. Change the category once and that payee's other imports follow, and future ones use it too. If you'd already logged the same amount by hand within six hours, the SMS is attached to your entry instead of adding a second one. Moves between M-PESA and M-Shwari, withdrawals and Fuliza aren't spending, so they're skipped. Deleted or reversed transactions don't come back. The first real import clears the sample data. You can turn importing off in Settings.
 - **Add sheet:** Expense/Income switch, a keypad with `00`, a live hint ("Dining will have KES 1,350 left") shown before you save, eight category tiles, and M-Pesa as the default payment method.
 - **Details:** payment method, date (today, yesterday, or any of the last two weeks), place, note, monthly repeat, and an even split that records only your half.
 - **Saved:** a circular reveal from the Save button, a check that pops and draws itself, ripples, and the category's budget bar filling to its new level. **Undo** works from here.
@@ -18,7 +19,7 @@ Log an expense in three taps: **amount → category → save**. Quick add is an 
 - **Categories:** Needs, Wants, Savings & giving, and Income, with search. You can create your own categories with a name, group, icon and budget.
 - **Themes:** five accents (Emerald, Ocean, Plum, Ember, Graphite), each in light or dark. Switching cross-fades every colour token over 650 ms.
 - **Reduce motion** stops the liquid header, the caret blink, and all transitions.
-- Data is saved on the device as JSON in the app's private storage and written atomically. Nothing leaves the phone, including SMS contents: only the two balance figures are kept.
+- Data is saved on the device as JSON in the app's private storage and written atomically. Nothing leaves the phone, including SMS contents: only the balances and the details of each M-PESA transaction (code, amount, payee, time) are kept, never the message text.
 
 ### About the SMS permission
 
@@ -47,7 +48,7 @@ All animations run through `Theme.ms()`, which returns zero when Reduce Motion i
 ```
 src/
   model.rs      data: categories, transactions, budgets, wallet, persistence (unit-tested)
-  sms.rs        parses M-PESA / M-Shwari balances out of Safaricom SMS (unit-tested)
+  sms.rs        parses balances and transactions out of Safaricom SMS (unit-tested)
   android_sms.rs  READ_SMS permission + inbox query through JNI (Android only)
   app.rs        glue: fills the Slint models and implements every UI callback
   lib.rs        android_main + desktop entry
@@ -84,6 +85,8 @@ cargo apk run --release --lib            # build, install and launch on a connec
 ```
 
 Release builds are signed with the debug key. Before publishing, add a `[package.metadata.android.signing.release]` section that points at your own keystore.
+
+Slint's Android renderer links a prebuilt Skia that expects one libc++ helper (`std::__ndk1::__hash_memory`) that current NDKs don't ship. Without it the library fails to load and the app closes the moment it opens. `src/lib.rs` defines that symbol. If you upgrade Slint, check the APK with `llvm-nm -D --undefined-only libpesa.so | grep ndk1`: the output should be empty.
 
 The GitHub Actions workflow (`.github/workflows/android.yml`) runs the tests and uploads the APK as a build artifact on every push.
 

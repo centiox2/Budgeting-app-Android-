@@ -35,12 +35,170 @@ pub enum Account {
 /// What a sync attempt produced.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
-    Read(Balances),
+    Read(Inbox),
     /// The user hasn't granted READ_SMS (yet). `asked` is true if the system
     /// prompt was just shown.
     NoPermission { asked: bool },
     Unsupported,
     Failed(String),
+}
+
+/// Everything useful in the inbox: balances plus money in and out.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Inbox {
+    pub balances: Balances,
+    pub txs: Vec<SmsTx>,
+    /// Transaction codes Safaricom says were reversed.
+    pub reversed: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Flow {
+    Out,
+    In,
+}
+
+/// One M-PESA transaction from a confirmation SMS.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SmsTx {
+    pub code: String,
+    pub flow: Flow,
+    pub cents: i64,
+    pub fee_cents: i64,
+    /// Who was paid or who paid, tidied up ("Java House Rupa").
+    pub party: String,
+    /// "airtime" for airtime purchases; otherwise empty.
+    pub kind_hint: &'static str,
+    pub at: i64,
+}
+
+/// Reads balances and transactions from messages given newest first as (body, unix seconds).
+pub fn read_inbox<'a>(messages: impl IntoIterator<Item = (&'a str, i64)> + Clone) -> Inbox {
+    let balances = scan(messages.clone());
+    let mut txs = Vec::new();
+    let mut reversed = Vec::new();
+    for (body, at) in messages {
+        if let Some(code) = reversal(body) {
+            reversed.push(code);
+        } else if let Some(t) = transaction(body, at) {
+            if !txs.iter().any(|x: &SmsTx| x.code == t.code) {
+                txs.push(t);
+            }
+        }
+    }
+    Inbox { balances, txs, reversed }
+}
+
+fn code_of(body: &str) -> Option<String> {
+    let first = body.split_whitespace().next()?;
+    let ok = (8..=12).contains(&first.len())
+        && first.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+        && first.chars().any(|c| c.is_ascii_digit());
+    ok.then(|| first.to_string())
+}
+
+fn reversal(body: &str) -> Option<String> {
+    let lower = body.to_ascii_lowercase();
+    let i = lower.find("has been reversed")?;
+    // "... Transaction SLJ4K2M8QZ has been reversed."
+    let before = &body[..i];
+    let code = before.split_whitespace().last()?.trim_matches(|c: char| !c.is_ascii_alphanumeric());
+    code_of(code).or_else(|| (code.len() >= 8).then(|| code.to_string()))
+}
+
+/// Text right after `key` up to where the date part starts (" on 19/12/24"),
+/// "for account", or the end of the sentence.
+fn party_after(body: &str, lower: &str, key: &str) -> Option<String> {
+    let start = lower.find(key)? + key.len();
+    let rest = &body[start..];
+    let rest_l = &lower[start..];
+    let mut end = rest.len();
+    for stop in [" for account", ". on ", ".on ", " on ", ". new m-pesa", " new m-pesa"] {
+        let mut from = 0;
+        while let Some(p) = rest_l[from..].find(stop) {
+            let at = from + p;
+            // " on " must be followed by a date to count as the end.
+            let is_date = !stop.contains(" on") || rest_l[at + stop.len()..].starts_with(|c: char| c.is_ascii_digit());
+            if is_date {
+                end = end.min(at);
+                break;
+            }
+            from = at + stop.len();
+        }
+    }
+    let raw = rest[..end].trim().trim_end_matches('.').trim();
+    // Drop a trailing phone number ("JANE DOE 0722000000", "254722***000").
+    let words: Vec<&str> = raw
+        .split_whitespace()
+        .filter(|w| !(w.len() >= 9 && w.chars().all(|c| c.is_ascii_digit() || c == '*')))
+        .collect();
+    let name = tidy(&words.join(" "));
+    (!name.is_empty()).then_some(name)
+}
+
+/// "JAVA HOUSE RUPA" → "Java House Rupa"; vowel-less words such as KPLC stay.
+pub fn tidy(s: &str) -> String {
+    s.split_whitespace()
+        .map(|w| {
+            let has_vowel = w.chars().any(|c| "aeiouAEIOU".contains(c));
+            if !has_vowel || w.len() <= 2 {
+                w.to_string()
+            } else {
+                let mut cs = w.chars();
+                match cs.next() {
+                    Some(f) => f.to_uppercase().collect::<String>() + &cs.as_str().to_lowercase(),
+                    None => String::new(),
+                }
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn amount_after(lower: &str, key: &str) -> Option<i64> {
+    let i = lower.find(key)? + key.len();
+    let rest = &lower[i..];
+    let k = rest.find("ksh")?;
+    if k > 12 {
+        return None;
+    }
+    amount(&rest[k + 3..])
+}
+
+fn transaction(body: &str, at: i64) -> Option<SmsTx> {
+    let code = code_of(body)?;
+    let lower = body.to_ascii_lowercase();
+    if !lower.contains("confirmed") {
+        return None;
+    }
+    // Moving your own money around isn't spending.
+    let own_money = ["m-shwari", "withdraw ksh", "give ksh", "lock savings", "kcb m-pesa", "fuliza m-pesa amount"];
+    if own_money.iter().any(|w| lower.contains(w)) && !lower.contains(" paid to ") {
+        return None;
+    }
+    let fee = amount_after(&lower, "transaction cost").unwrap_or(0);
+    let tx = |flow, cents, party: String, kind_hint| SmsTx { code: code.clone(), flow, cents, fee_cents: fee, party, kind_hint, at };
+
+    if lower.contains("you have received") {
+        let cents = amount_after(&lower, "you have received")?;
+        let party = party_after(body, &lower, " from ").unwrap_or_else(|| "M-PESA".into());
+        return Some(SmsTx { fee_cents: 0, ..tx(Flow::In, cents, party, "") });
+    }
+    if lower.contains("of airtime") {
+        let i = lower.find("ksh")?;
+        let cents = amount(&lower[i + 3..])?;
+        return Some(tx(Flow::Out, cents, "Airtime".into(), "airtime"));
+    }
+    for key in [" paid to ", " sent to "] {
+        if let Some(p) = lower.find(key) {
+            let before = &lower[..p];
+            let k = before.rfind("ksh")?;
+            let cents = amount(&before[k + 3..])?;
+            let party = party_after(body, &lower, key)?;
+            return Some(tx(Flow::Out, cents, party, ""));
+        }
+    }
+    None
 }
 
 /// Scans messages given newest first as (body, unix seconds).
@@ -196,6 +354,52 @@ mod tests {
     fn unrelated_messages() {
         assert_eq!(parse("Dear customer, get 1GB for Ksh 50. Dial *544#"), (None, None));
         assert_eq!(parse("M-PESA: Your PIN was changed."), (None, None));
+    }
+
+    fn one(m: &str) -> Option<SmsTx> {
+        let i = read_inbox([(m, 100)]);
+        i.txs.into_iter().next()
+    }
+
+    #[test]
+    fn transactions() {
+        let t = one("SLJ4K2M8QZ Confirmed. Ksh650.00 paid to JAVA HOUSE RUPA. on 19/12/24 at 1:42 PM.New M-PESA balance is Ksh12,345.67. Transaction cost, Ksh0.00. Amount you can transact within the day is 499,350.00.").unwrap();
+        assert_eq!((t.code.as_str(), t.flow, t.cents, t.fee_cents, t.party.as_str()), ("SLJ4K2M8QZ", Flow::Out, 65_000, 0, "Java House Rupa"));
+
+        let t = one("SLR4BN5MK6 Confirmed. Ksh300.00 sent to JANE DOE 0722000000 on 19/12/24 at 6:00 PM. New M-PESA balance is Ksh0.00. Transaction cost, Ksh7.00.").unwrap();
+        assert_eq!((t.cents, t.fee_cents, t.party.as_str()), (30_000, 700, "Jane Doe"));
+
+        let t = one("SLS7DF8GH9 Confirmed. Ksh1,500.00 sent to KPLC PREPAID for account 37123456789 on 18/12/24 at 7:20 PM New M-PESA balance is Ksh2,000.00. Transaction cost, Ksh0.00.").unwrap();
+        assert_eq!((t.cents, t.party.as_str()), (150_000, "KPLC Prepaid"));
+
+        let t = one("SLK1AB2CD3 Confirmed.You have received Ksh71,000.00 from ACME LTD 0712345678 on 15/12/24 at 9:00 AM  New M-PESA balance is Ksh83,120.00.").unwrap();
+        assert_eq!((t.flow, t.cents, t.party.as_str()), (Flow::In, 7_100_000, "Acme LTD"));
+
+        let t = one("SLT2JK3LZ4 Confirmed. You bought Ksh100.00 of airtime on 19/12/24 at 8:00 AM. New M-PESA balance is Ksh1,900.00. Transaction cost, Ksh0.00.").unwrap();
+        assert_eq!((t.cents, t.kind_hint, t.party.as_str()), (10_000, "airtime", "Airtime"));
+    }
+
+    #[test]
+    fn own_money_is_skipped() {
+        assert!(one("SLM9XY8ZW7 Confirmed.Ksh500.00 transferred to M-Shwari account on 19/12/24 at 8:12 PM. M-PESA balance is Ksh1,234.00 .New M-Shwari saving account balance is Ksh5,500.00.").is_none());
+        assert!(one("SLU5QW6ER7 Confirmed.on 19/12/24 at 2:00 PMWithdraw Ksh2,000.00 from 123456 - JOHN AGENT SHOP New M-PESA balance is Ksh1,000.00. Transaction cost, Ksh29.00.").is_none());
+        assert!(one("SLV8TY9UI0 Confirmed. On 19/12/24 at 3:00 PM Give Ksh1,000.00 cash to JANE AGENT New M-PESA balance is Ksh3,000.00.").is_none());
+        assert!(one("Dear customer, get 1GB for Ksh 50. Dial *544#").is_none());
+    }
+
+    #[test]
+    fn reversals_and_duplicates() {
+        let m = "SLJ4K2M8QZ Confirmed. Ksh650.00 paid to JAVA HOUSE. on 19/12/24 at 1:42 PM.New M-PESA balance is Ksh1.00.";
+        let r = "SLW1ZX2CV3 Confirmed. Transaction SLJ4K2M8QZ has been reversed. Your account balance is now Ksh651.00.";
+        let i = read_inbox([(r, 300), (m, 200), (m, 100)]);
+        assert_eq!(i.txs.len(), 1);
+        assert_eq!(i.reversed, vec!["SLJ4K2M8QZ".to_string()]);
+    }
+
+    #[test]
+    fn tidy_names() {
+        assert_eq!(tidy("NAIVAS SUPERMARKET"), "Naivas Supermarket");
+        assert_eq!(tidy("KFC  CJ'S"), "KFC CJ'S");
     }
 
     #[test]

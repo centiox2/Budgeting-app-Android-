@@ -6,7 +6,7 @@
 use pesa::{App, AppWindow, Draft};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter, WindowEvent};
-use slint::{ComponentHandle, PhysicalSize};
+use slint::{ComponentHandle, Model, PhysicalSize};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -80,6 +80,16 @@ fn shot(window: &MinimalSoftwareWindow, dir: &str, name: &str) {
     enc.set_depth(png::BitDepth::Eight);
     enc.write_header().unwrap().write_image_data(&bytes).unwrap();
     println!("wrote {path}");
+}
+
+/// Three M-PESA texts from "just now", newest first, like the inbox query returns them.
+fn sample_inbox() -> Vec<(&'static str, i64)> {
+    let now = chrono::Local::now().timestamp();
+    vec![
+        ("TLR4BN5MK6 Confirmed. Ksh300.00 sent to JANE DOE 0722000000 on 19/12/26 at 3:00 PM. New M-PESA balance is Ksh19,038.67. Transaction cost, Ksh7.00.", now - 60),
+        ("TLK1AB2CD3 Confirmed.You have received Ksh7,000.00 from ACME LTD 0712345678 on 19/12/26 at 2:00 PM  New M-PESA balance is Ksh19,345.67.", now - 120),
+        ("TLJ4K2M8QZ Confirmed. Ksh650.00 paid to JAVA HOUSE RUPA. on 19/12/26 at 1:42 PM.New M-PESA balance is Ksh12,345.67. Transaction cost, Ksh0.00.", now - 180),
+    ]
 }
 
 fn main() {
@@ -174,6 +184,20 @@ fn main() {
     ui.set_settings_open(true);
     advance(1500);
     if want("10") { shot(&window, &dir, "10-settings"); }
+    ui.set_settings_open(false);
+    advance(800);
+
+    // An M-PESA import arriving, then the details of one imported payment.
+    pesa::app::apply_sms(pesa::sms::Outcome::Read(pesa::sms::read_inbox(sample_inbox())));
+    advance(1500);
+    if want("17") { shot(&window, &dir, "17-imported"); }
+    if let Some(t) = app.get_today().iter().last() {
+        ui.invoke_show_tx(t);
+    }
+    advance(1200);
+    if want("18") { shot(&window, &dir, "18-imported-detail"); }
+    ui.set_tx_open(false);
+    advance(800);
 
     // Theme switch: catch the cross-fade, then each accent.
     app.invoke_set_accent(1);

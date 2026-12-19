@@ -27,8 +27,9 @@ component Row inherits HorizontalLayout {
     VerticalLayout {
         alignment: center;
         horizontal-stretch: 1;
-        Text { text: root.text; font-size: Type.body; font-weight: 600; color: Theme.text; }
-        if root.detail != "": Text { text: root.detail; font-size: Type.caption; color: Theme.text-2; }
+        min-width: 0;
+        Text { text: root.text; font-size: Type.body; font-weight: 600; color: Theme.text; overflow: elide; min-width: 0; }
+        if root.detail != "": Text { text: root.detail; font-size: Type.caption; color: Theme.text-2; overflow: elide; min-width: 0; }
     }
     @children
 }
@@ -127,9 +128,20 @@ export component SettingsSheet inherits BottomSheet {
         }
 
         Row {
+            icon: "phone";
+            text: "Import M-PESA transactions";
+            detail: "Adds payments from your SMS";
+            Switch {
+                y: (parent.height - self.height) / 2;
+                on: App.import-sms;
+                toggled(v) => { App.set-import-sms(v); }
+            }
+        }
+
+        Row {
             icon: "sparkle";
             text: "Reduce motion";
-            detail: "Stops the liquid header and transitions";
+            detail: "Calms the header and transitions";
             Switch {
                 y: (parent.height - self.height) / 2;
                 on: Theme.reduce-motion;
@@ -305,6 +317,7 @@ export component EditBudgetSheet inherits BottomSheet {
 export component TxSheet inherits BottomSheet {
     in-out property <Tx> tx;
     callback deleted;
+    callback change-category;
     property <bool> confirm;
 
     public function show(t: Tx) {
@@ -333,6 +346,17 @@ export component TxSheet inherits BottomSheet {
             font-weight: 700;
             letter-spacing: -1.2px;
             color: root.tx.income ? Theme.income-text : Theme.text;
+        }
+        if root.tx.source != "" || root.tx.note != "": VerticalLayout {
+            spacing: 4px;
+            if root.tx.source != "": Text { text: root.tx.source; font-size: Type.body-s; color: Theme.text-2; }
+            if root.tx.note != "": Text { text: root.tx.note; font-size: Type.body-s; color: Theme.text-2; wrap: word-wrap; }
+        }
+        Button {
+            text: "Change category";
+            icon: "tag";
+            variant: 2;
+            clicked => { root.change-category(); }
         }
         Button {
             text: root.confirm ? "Tap again to delete" : "Delete";
